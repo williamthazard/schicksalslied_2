@@ -294,6 +294,11 @@ Lied {
         // the same value — produces noisy duplicate prints otherwise.
         if (beat_sec != newBeatSec) {
             beat_sec = newBeatSec;
+            // The grain LFO rates are in beats. (Grain sizes and delays keep
+            // the old tempo until the chain is allocated again.)
+            [grainPanLFOs, grainCutoffLFOs, grainResLFOs].do({ arg lfos;
+                lfos.do({ arg lfo; lfo.set(\beat, beat_sec); });
+            });
             ("Lied: beat_sec = " ++ beat_sec).postln;
         };
     }
@@ -403,19 +408,19 @@ Lied {
                 var resRate = grainResRates[i];
                 grainPanLFOs[i] = Ndef(
                     ("grainPan" ++ i).asSymbol,
-                    { |rate=8| LFTri.kr(1 / (rate * beat_sec)).range(-1, 1); }
+                    { |rate=8, beat=0.5| LFTri.kr(1 / (rate * beat)).range(-1, 1); }
                 );
-                grainPanLFOs[i].set(\rate, panRate);
+                grainPanLFOs[i].set(\rate, panRate, \beat, beat_sec);
                 grainCutoffLFOs[i] = Ndef(
                     ("grainCutoff" ++ i).asSymbol,
-                    { |rate=8| LFTri.kr(1 / (rate * beat_sec)).range(500, 15000); }
+                    { |rate=8, beat=0.5| LFTri.kr(1 / (rate * beat)).range(500, 15000); }
                 );
-                grainCutoffLFOs[i].set(\rate, cutoffRate);
+                grainCutoffLFOs[i].set(\rate, cutoffRate, \beat, beat_sec);
                 grainResLFOs[i] = Ndef(
                     ("grainRes" ++ i).asSymbol,
-                    { |rate=8| LFTri.kr(1 / (rate * beat_sec)).range(0, 2); }
+                    { |rate=8, beat=0.5| LFTri.kr(1 / (rate * beat)).range(0, 2); }
                 );
-                grainResLFOs[i].set(\rate, resRate);
+                grainResLFOs[i].set(\rate, resRate, \beat, beat_sec);
             });
 
             // Wait for the Ndef proxies above to fully allocate on the

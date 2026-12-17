@@ -1,7 +1,7 @@
 -- lib/grid_grain_params.lua — granular delay params block
 -- Spec §6: master amps + fb patch surface + buried + per-grain LFO rates × 8.
 
-local Roles = include 'lib/cell_roles'
+local Roles = include_once 'lib/cell_roles'
 
 local Grain = {}
 
@@ -245,9 +245,9 @@ end
 -- Randomize every grain LFO rate. Updates params (which trigger their actions).
 function Grain.randomize_all_rates()
     for n = 0, 3 do
-        params:set('grain_' .. n .. '_pan_rate', math.random(10, 6400) / 100)
-        params:set('grain_' .. n .. '_cutoff_rate', math.random(10, 6400) / 100)
-        params:set('grain_' .. n .. '_res_rate', math.random(10, 6400) / 100)
+        params:set('grain_' .. n .. '_pan_rate', math.random(100, 6400) / 100)
+        params:set('grain_' .. n .. '_cutoff_rate', math.random(100, 6400) / 100)
+        params:set('grain_' .. n .. '_res_rate', math.random(100, 6400) / 100)
     end
     print('Grain LFO rates randomized.')
 end

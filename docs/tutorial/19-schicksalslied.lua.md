@@ -1,8 +1,8 @@
 # Chapter 19 — `schicksalslied.lua`
 
-The top-level script. **1,509 source lines** — the largest file in the project. This is the integration point where every previous chapter's module gets wired together. The `Lines N-M` notes give each quoted block's place in the current source; quotes sometimes leave out comments or condense a loop, so search for the code if a line looks different.
+The top-level script. **1,517 source lines** — the largest file in the project. This is the integration point where every previous chapter's module gets wired together. The `Lines N-M` notes give each quoted block's place in the current source; quotes sometimes leave out comments or condense a loop, so search for the code if a line looks different.
 
-If you've read chapters 03-18, the imports at the top of this file will all be familiar. The chapter has three movements. The first walks through the user-facing surface: keyboard input, grid handler, screen redraw, hardware keys/encoders, and the comprehensive `panic` function. The second is `add_params` — 766 lines of mostly-repetitive `params:add{...}` declarations; we establish the patterns and annotate the architecturally meaningful sections rather than reading every block. The third is `init()` and `cleanup()` — the orchestration that decides what gets set up in what order, including the PSET sidecar hook for persisting non-param script state across save/load.
+If you've read chapters 03-18, the imports at the top of this file will all be familiar. The chapter has three movements. The first walks through the user-facing surface: keyboard input, grid handler, screen redraw, hardware keys/encoders, and the comprehensive `panic` function. The second is `add_params` — 761 lines of mostly-repetitive `params:add{...}` declarations; we establish the patterns and annotate the architecturally meaningful sections rather than reading every block. The third is `init()` and `cleanup()` — the orchestration that decides what gets set up in what order, including the PSET sidecar hook for persisting non-param script state across save/load.
 
 A note on prerequisites: you really do need all the previous chapters here. Every module imported at the top of this file gets used somewhere in `init` or in a param action. If a section references a function you don't recognize, it's almost certainly defined in an earlier chapter.
 
@@ -31,32 +31,47 @@ A note on prerequisites: you really do need all the previous chapters here. Ever
 
 engine.name = 'Lied'
 
-local Sequencer  = include 'lib/sequencer'
-local Roles      = include 'lib/cell_roles'
+-- norns' include runs the file again on every call, so each caller would get its
+-- own copy of a module, with its own state (MIDI device, active notes, ...).
+-- include_once loads a module once and shares it between all files.
+local modules = {}
+function include_once(file)
+    if modules[file] == nil then modules[file] = include(file) end
+    return modules[file]
+end
+
+local Sequencer  = include_once 'lib/sequencer'
+local Roles      = include_once 'lib/cell_roles'
 local MusicUtil  = require 'musicutil'
-local Midi       = include 'lib/midi_role'
-local Grain      = include 'lib/grid_grain_params'
-local MidiInput  = include 'lib/midi_input'
-local MidiFeedback = include 'lib/midi_feedback'
+local Midi       = include_once 'lib/midi_role'
+local Grain      = include_once 'lib/grid_grain_params'
+local VoiceParams = include_once 'lib/voice_params'
+local Timing     = include_once 'lib/timing'
+local MidiInput  = include_once 'lib/midi_input'
+local MidiFeedback = include_once 'lib/midi_feedback'
 ```
 
-**Lines 1-29**: file header + engine declaration + 7 module imports.
+**Lines 1-40**: file header + engine declaration + the `include_once` helper + 9 module imports.
 
 The `---` triple-dash prefix is Norns's convention for the **SELECT screen description**. Lines 1-19 appear on the Norns when the user is choosing scripts: title, tagline, summary, key bindings, version. This is the only place this metadata lives. The preview page draws them in norns' 8-pixel font, 8 lines at a time (E2 scrolls), with no wrapping, so each line is kept under the screen's 128 pixels: roughly 25 characters, fewer with wide letters like `m` and `w`. That is why the instructions are broken into short lines and the key bindings are one per line (a two-column layout needs a monospaced font, which this is not).
 
 **`engine.name = 'Lied'`** triggers Norns to load `lib/Engine_Lied.sc` and instantiate the engine before `init()` runs. This must come BEFORE any `engine.<command>` calls.
 
-The 7 imports:
+**`include_once`** (lines 23-30) is a global function this script defines; it is not part of norns. norns' own `include` runs the file again on every call (chapter 09), so each file that included `lib/cell_roles` would get its own copy of the module, with its own state (the MIDI device, the active notes, ...). `include_once` keeps a table of the files it has loaded: the first call for a path runs `include` and remembers the result, and every later call, from any file, returns that same table. It is global so that the `lib/` files can call it too. norns clears the script's globals when the next script loads, so it does not leak.
 
-- **`Sequencer`** (include) — the per-cell state and clock-loop module. The file-local `Sequencer` is used at module top-level; `_G.GlobalSequencer` (set in init) is used inside actions that need to share state across files.
-- **`Roles`** — the role registry. Same pattern: file-local + `_G.GlobalRoles`.
+The 9 imports:
+
+- **`Sequencer`** (include_once) — the per-cell state and clock-loop module. The file-local `Sequencer` is used at module top-level; `_G.GlobalSequencer` (set in init) is how `voice_params.lua` and `grid_grain_params.lua` reach it.
+- **`Roles`** — the role registry. Every file gets this same table, so nothing more is needed to share it.
 - **`MusicUtil`** (require) — Norns's music-theory library. Used at module level + everywhere.
 - **`Midi`** — MIDI-out role module.
 - **`Grain`** — granular params module.
+- **`VoiceParams`** — the per-cell, sampler and one-shot param blocks (chapter 13). Loaded once here and used by `add_params`, `panic`, `global_randomize` and `init`.
+- **`Timing`** — the rate tables (chapter 10), used by the randomize-all-rates actions.
 - **`MidiInput`** — MIDI keyboard input module.
 - **`MidiFeedback`** — keeps MIDI-mapped controllers (PARAMETERS > MAP) showing each param's current value; see [chapter 21](21-midi_feedback.lua.md).
 
-The `include` calls don't cache (chapter 09). The file-local references are file-local; cross-file state-sharing uses `_G.GlobalSequencer` / `_G.GlobalRoles`.
+Because `include_once` hands every file the same table, the file-local references and the `lib/` files' own references are one and the same. The one thing still shared through a global is the sequencer: `init` sets `_G.GlobalSequencer` for `voice_params.lua` and `grid_grain_params.lua`.
 
 `★ Insight ─────────────────────────────────────`
 **`engine.name = 'Lied'` at the TOP of the file** — not inside `init()` — is intentional. Norns reads this declaration before `init` runs, so the engine class can be loaded and the SC voice instantiated before the Lua side starts trying to call engine commands. Inside init would be too late.
@@ -128,7 +143,7 @@ local function check_sample_duration(label, slot, path)
 end
 ```
 
-**Lines 31-82**: pre-flight check on sample file loads.
+**Lines 62-93**: pre-flight check on sample file loads.
 
 - **`MAX_SAMPLE_SEC = 600`** — 10 minutes. Same cap as the SC kernel's `loadSampler` / `loadOneShot` use. Defined in both Lua and SC because each side enforces the cap on its own path.
 - **`file_duration(path)`** uses Norns's `audio.file_info(path)` to inspect the file's header (channels, sample count, sample rate, format). Returns duration in seconds, or nil if the file can't be inspected.
@@ -175,7 +190,7 @@ grid.remove = function(dev)
 end
 ```
 
-**Lines 84-117**: text/history state, grid handle, metro forward-declarations, hotplug handlers.
+**Lines 95-128**: text/history state, grid handle, metro forward-declarations, hotplug handlers.
 
 The text-input state:
 - **`displayed_string`** — the line currently being typed (or recalled from history).
@@ -221,7 +236,7 @@ local function crow_reinit()
 end
 ```
 
-**Lines 122-143**: initialize crow and ii-attached devices.
+**Lines 133-154**: initialize crow and ii-attached devices.
 
 Walk:
 
@@ -246,23 +261,34 @@ Walk:
 ```lua
 local function load_text_file(path)
     if path == nil or path == '' or path == '-' then return end
-    io.input(path)
-    for line in io.lines() do
-        if #line > 0 then
-            Sequencer.add_history(line)
+    -- A PSET can name a file that has been moved or deleted since. An error
+    -- here would stop the PSET load halfway.
+    local file = io.open(path)
+    if file == nil then
+        print('text file not found: ' .. path)
+        return
+    end
+    local at_newest = history_index == #history
+    for line in file:lines() do
+        local text = line:gsub('\r$', '')  -- Windows line endings
+        if #text > 0 then
+            Sequencer.add_history(text)
         end
     end
+    file:close()
+    if at_newest then history_index = #history end
     grid_dirty = true
     redraw()
 end
 ```
 
-**Lines 148-158**: load a .txt file into history.
+**Lines 159-179**: load a .txt file into history.
 
 - **Guard** against nil/empty/"-" paths.
-- **`io.input(path)`** opens the file as the default input.
-- **`io.lines()`** iterates each line. For each non-empty line, call `Sequencer.add_history(line)` (which fires the on_history_changed hook so cell string params refresh).
-- **`grid_dirty = true`** + **`redraw()`** to refresh the screen showing the new history.
+- **`io.open(path)`** opens the file. A saved PSET can name a text file that has since been moved or deleted; an error here would stop the PSET load halfway, so a missing file just prints `text file not found: ...` and returns.
+- **`at_newest`** remembers whether `history_index` was on the newest line before the load. If it was, it is moved to the new newest line afterwards, so loading a file doesn't leave the selection stuck on an older line.
+- **`file:lines()`** iterates each line. `gsub('\r$', '')` removes the CR of a Windows line ending. For each non-empty line, call `Sequencer.add_history(text)` (which fires the on_history_changed hook so cell string params refresh).
+- **`file:close()`**, then **`grid_dirty = true`** + **`redraw()`** to refresh the screen showing the new history.
 
 Called from the `text_file` file-load param action (in add_params).
 
@@ -276,7 +302,7 @@ keyboard.char = function(character)
 end
 ```
 
-**Lines 164-168**: handle character input. `keyboard.char` fires for every typed character. Append to `displayed_string` if under the 200-char cap.
+**Lines 185-189**: handle character input. `keyboard.char` fires for every typed character. Append to `displayed_string` if under the 200-char cap.
 
 ```lua
 keyboard.code = function(code, val)
@@ -317,7 +343,7 @@ keyboard.code = function(code, val)
 end
 ```
 
-**Lines 170-208**: handle special keys + Ctrl chord.
+**Lines 191-229**: handle special keys + Ctrl chord.
 
 `keyboard.code` fires for special keys (arrows, ENTER, BACKSPACE, etc.). `val == 0` is key-release; we act on press only (`val == 1` or `val == 2` for repeat).
 
@@ -356,7 +382,7 @@ local function state_param_id_for(x, y)
 end
 ```
 
-**Lines 220-237**: map a toggle-row grid cell to its corresponding state param.
+**Lines 241-258**: map a toggle-row grid cell to its corresponding state param.
 
 The mapping:
 - **Row 2**: `cell_X_2_state` (16 of these).
@@ -428,7 +454,7 @@ g.key = function(x, y, z)
 end
 ```
 
-**Lines 239-302**: the grid handler. Brief annotation:
+**Lines 260-323**: the grid handler. Brief annotation:
 
 - **Always**: update Momentary, mark grid dirty.
 - **Row 1 (history)**: press → append history line to displayed_string. Release → if no other row-1 button held, stage the staged string.
@@ -475,7 +501,7 @@ function grid_redraw()
 end
 ```
 
-**Lines 308-344**: render the grid state.
+**Lines 329-365**: render the grid state.
 
 Three iteration blocks:
 
@@ -515,13 +541,13 @@ function redraw()
 end
 ```
 
-**Lines 350-373**: render the screen.
+**Lines 371-394**: render the screen.
 
 - **`screen.clear()`** wipes.
 - **`screen.aa(0)`** turns OFF anti-aliasing (sharper text on Norns's small screen).
 - **`screen.rect(2, 50, 125, 14) + stroke()`** draws the input box at the bottom.
 - **`screen.text("> " .. displayed_string)`** renders the live typing buffer inside the box.
-- **History scroll loop**: 5 most-recent history items above the input box. The line at history_index (i==1) draws brighter (level 15); others dim (level 4).
+- **History scroll loop**: 5 most-recent history items above the input box. The line just before the one in the input box (i==1) draws brighter (level 15); others dim (level 4).
 - **`screen.update()`** pushes to hardware.
 
 Called from a 15 fps metro (in init).
@@ -541,12 +567,21 @@ local function panic()
         end
     end
     Roles.free_all()
+    for x = 1, 16 do VoiceParams.reapply_row2_cell(x) end
+    for _, clock_id in pairs(Roles.looper_running) do
+        clock.cancel(clock_id)
+        crow.ii.wtape.loop_active(0)
+    end
     Roles.looper_running = {}
     engine.set_mic_amp(0)
     engine.set_granular_out_amp(0)
     engine.set_fb_amp(0)
     mute_monitor()  -- col 16 brings it back at its previous level
     engine.free_granular()
+    for _, id in ipairs({ 'feedback_amp', 'feedback_balance', 'feedback_hpf',
+                          'noise_inject_level', 'sine_inject_level', 'sine_inject_freq' }) do
+        params:lookup_param(id):bang()
+    end
     engine.silence_all_samplers()
     engine.silence_all_oneshots()
     crow.ii.jf.run(0)
@@ -560,21 +595,22 @@ local function panic()
 end
 ```
 
-**Lines 379-427**: silence everything. Comprehensive teardown of all in-flight state.
+**Lines 400-461**: silence everything. Comprehensive teardown of all in-flight state.
 
 Walking through:
 
 1. **Clear all toggle states** via params:set (so the params menu reflects "off" alongside the grid LEDs).
 2. **`Roles.free_all()`** — free every allocated SC voice instance. Subsequent triggers will lazily re-allocate.
-3. **`Roles.looper_running = {}`** — clear the w/tape looper re-entry guard table.
-4. **Zero the granular amps** via engine commands, and **mute the hardware monitor** with `mute_monitor()` (the LEVELS monitor, not an engine command). `mute_monitor` remembers the level it had, so pressing col 16 afterwards brings the monitor back at that level rather than at the -12 dB default.
-5. **`engine.free_granular()`** — tear down the entire granular chain (frees ~50-70% baseline CPU).
-6. **`silence_all_samplers / oneshots`** — hard-stop in-flight sample playback via `resetVoices`.
-7. **`crow.ii.jf.run(0)`** — stop JF.
-8. **`crow.ii.wtape.play(0)`** — stop w/tape playback.
-9. **Zero crow CV outputs** — final-position guarantee.
-10. **`Midi.all_notes_off()`** — send note_off for every tracked active MIDI note.
-11. **`grid_dirty = true`** — repaint.
+3. **`VoiceParams.reapply_row2_cell(x)`** for each of the 16 cells — freeing a voice also drops its settings in SC, which keeps them only until the voice is allocated. This sends each synth cell's settings again, so the next allocation starts from the params and not from SC's defaults.
+4. **Stop the w/tape loopers** — each entry of `Roles.looper_running` is the id of a running looper clock. `clock.cancel` stops it mid-pass and `crow.ii.wtape.loop_active(0)` ends the loop it would have ended. Then `Roles.looper_running = {}` clears the re-entry guard table.
+5. **Zero the granular amps** via engine commands, and **mute the hardware monitor** with `mute_monitor()` (the LEVELS monitor, not an engine command). `mute_monitor` remembers the level it had, so pressing col 16 afterwards brings the monitor back at that level rather than at the -12 dB default.
+6. **`engine.free_granular()`** — tear down the entire granular chain (frees ~50-70% baseline CPU). That drops the feedback patch's settings too, so the loop right after it calls `bang()` on the six feedback params (`feedback_amp`, `feedback_balance`, `feedback_hpf` and the three inject params). `bang` runs a param's action again with its current value, which sends it to SC for the next time the chain is allocated.
+7. **`silence_all_samplers / oneshots`** — hard-stop in-flight sample playback via `resetVoices`.
+8. **`crow.ii.jf.run(0)`** — stop JF.
+9. **`crow.ii.wtape.play(0)`** — stop w/tape playback.
+10. **Zero crow CV outputs** — final-position guarantee.
+11. **`Midi.all_notes_off()`** — send note_off for every tracked active MIDI note.
+12. **`grid_dirty = true`** — repaint.
 
 The function is intentionally comprehensive. Anything that could be making sound or sending control gets silenced.
 
@@ -593,8 +629,9 @@ function key(n, z)
     if z == 0 then return end
 
     if n == 2 then
-        if #history > 0 and history_index >= 1 and history_index <= #history then
-            my_string = displayed_string .. history[history_index]
+        local line = not new_line and history[history_index + 1] or history[#history]
+        if line then
+            my_string = displayed_string .. line
             displayed_string = my_string
             grid_dirty = true
         end
@@ -602,7 +639,7 @@ function key(n, z)
     elseif n == 3 then
         if #displayed_string > 0 then
             my_string = displayed_string
-            table.insert(history, displayed_string)
+            Sequencer.add_history(displayed_string)
             displayed_string = ""
             history_index = #history
             new_line = true
@@ -638,14 +675,14 @@ function enc(n, d)
 end
 ```
 
-**Lines 429-487**: hardware key + encoder handlers.
+**Lines 463-523**: hardware key + encoder handlers.
 
 `key(n, z)`:
 - `n` = which key (1, 2, or 3); `z` = state (0 = release, 1 = press).
 - Act on press only (`if z == 0 then return end`).
 - **K1**: unhandled. Preserves Norns's system-level "long-press K1 to exit" behavior.
-- **K2**: append currently-highlighted history line to displayed_string. Mirrors row-1 grid press semantics.
-- **K3**: ENTER. Stage displayed_string + add to history + clear + jump to end.
+- **K2**: append the selected history line to displayed_string: the line E1 put in the input box (`history[history_index + 1]`), or the newest line when none is selected (`new_line` is true, after ENTER or after E1 went past the end). Mirrors row-1 grid press semantics.
+- **K3**: ENTER. Stage displayed_string + add to history with `Sequencer.add_history` (so the cell string params update, as with keyboard ENTER) + clear + jump to end.
 
 `enc(n, d)`:
 - `n` = encoder (1, 2, or 3); `d` = delta (-1 or 1 typically, larger if user spins fast).
@@ -657,11 +694,6 @@ end
 
 ```lua
 local function global_randomize()
-    local ok, VoiceParams = pcall(require, 'lib/voice_params')
-    if not ok then
-        print('global_randomize: lib/voice_params not yet present, skipping')
-        return
-    end
     for x = 1, 16 do VoiceParams.randomize_row2_cell(x) end
     for slot = 1, 16 do VoiceParams.randomize_sampler(slot) end
     for slot = 1, 12 do VoiceParams.randomize_oneshot(slot) end
@@ -670,15 +702,15 @@ local function global_randomize()
 end
 ```
 
-**Lines 499-510**: randomize every cell + sampler + one-shot + granular. Used by the global_randomize trigger param.
+**Lines 531-537**: randomize every cell + sampler + one-shot + granular. Used by the global_randomize trigger param.
 
-The `pcall(require, ...)` is defensive against an early-development state where voice_params didn't yet exist. In current builds it always succeeds.
+It uses the `VoiceParams` local from the top of the file, which `include_once` loaded. (`require` would not do here: it can't find a script's own files.)
 
 Iterates all randomizable surfaces, calling each module's randomize function. Results in a wholesale parameter shuffle.
 
 ## `add_params`: the big params declaration block
 
-The biggest single block in the file (roughly 770 lines, 515-1280). It declares every parameter in the script. The structure is:
+The biggest single block in the file (roughly 760 lines, 542-1302). It declares every parameter in the script. The structure is:
 
 ```lua
 local function add_params()
@@ -691,7 +723,7 @@ local function add_params()
     -- crow + w/syn + w/del + JF global config
     
     params:add_group('midi', 'midi', 3)
-    -- midi_device, midi_gate_time, midi_note_off_delay
+    -- midi_device, midi_default_channel, midi_gate_time
     
     params:add_group('midi_input', 'midi input', 28)
     -- MIDI keyboard input config: device, channel, role, plus per-role voice params
@@ -924,32 +956,25 @@ function init()
     Sequencer.dispatch_fn = function(x, y) Roles.dispatch(x, y) end
 ```
 
-**Lines 1285-1289**: build internal state. The Sequencer + Roles modules' init functions populate their state tables. Then wire them: `Roles.Sequencer = Sequencer` lets Roles read Sequencer state; `Sequencer.dispatch_fn = ...` lets Sequencer call into Roles.
+**Lines 1307-1311**: build internal state. The Sequencer + Roles modules' init functions populate their state tables. Then wire them: `Roles.Sequencer = Sequencer` lets Roles read Sequencer state; `Sequencer.dispatch_fn = ...` lets Sequencer call into Roles.
 
 ```lua
     _G.GlobalSequencer = Sequencer
-    _G.GlobalRoles = Roles
     Sequencer.history = history
-    do
-        local VoiceParams = include 'lib/voice_params'
-        VoiceParams.bind_sequencer(Sequencer)
-    end
+    VoiceParams.bind_sequencer(Sequencer)
 ```
 
-**Lines 1296-1313**: expose canonical globals + alias history + install voice_params hooks.
+**Lines 1315-1323**: expose the sequencer globally + alias history + install voice_params hooks.
 
-- **`_G.GlobalSequencer = Sequencer`** — the cross-include identity workaround (chapter 09). Anywhere in the codebase that needs the canonical Sequencer reads `_G.GlobalSequencer`.
-- **`_G.GlobalRoles = Roles`** — same for Roles.
+- **`_G.GlobalSequencer = Sequencer`** — how `voice_params.lua` and `grid_grain_params.lua` reach the sequencer: they read `_G.GlobalSequencer`. (Roles needs no such global: `include_once` gives every file the same `cell_roles` table, so `Roles.Sequencer` set above is seen everywhere.) norns clears the script's globals when the next script loads.
 - **`Sequencer.history = history`** — alias the file-local history table into Sequencer. They now share the same table.
 - **`VoiceParams.bind_sequencer(Sequencer)`** — install on_history_changed_fn / on_cell_assigned_fn hooks. After this, history mutations refresh cell string param options; cell assignments refresh per-cell param displays.
-
-The `do ... end` block scopes the local VoiceParams reference so it doesn't pollute outer scope.
 
 ```lua
     add_params()
 ```
 
-**Line 1315**: declare all params. After this, the params menu has its full surface.
+**Line 1325**: declare all params. After this, the params menu has its full surface.
 
 ```lua
     local function sidecar_path(pset_filename)
@@ -989,7 +1014,6 @@ The `do ... end` block scopes the local VoiceParams reference so it doesn't poll
         -- Refresh unconditionally: legacy PSETs (no sidecar) may have set
         -- cell_X_Y_string option indices that point into a now-empty option
         -- list — refresh snaps them back to (none) to match actual cell state.
-        local VoiceParams = include 'lib/voice_params'
         VoiceParams.refresh_all_cell_string_params()
         grid_dirty = true
         -- Send every MIDI-mapped value again so controllers match the PSET.
@@ -1001,7 +1025,7 @@ The `do ... end` block scopes the local VoiceParams reference so it doesn't poll
     end
 ```
 
-**Lines 1323-1369**: PSET sidecar hooks. Detailed below in this section.
+**Lines 1333-1378**: PSET sidecar hooks. Detailed below in this section.
 
 The hooks save/restore `history` + `_cell_assigned_strings` alongside the PSET file via a `.lieddata` sidecar. Without this, PSET load would drop those tables (since they're script-side state, not params).
 
@@ -1013,7 +1037,7 @@ In-place table mutation for `history` is critical: reassigning the local would o
     params:bang()
 ```
 
-**Line 1371**: fire every param action with its current value. This is what pushes all the default + restored values to SC and to the rest of the script.
+**Line 1380**: fire every param action with its current value. This is what pushes all the default + restored values to SC and to the rest of the script.
 
 ```lua
     engine.set_beat_sec(clock.get_beat_sec())
@@ -1024,19 +1048,20 @@ In-place table mutation for `history` is critical: reassigning the local would o
             if prior then prior(bpm) end  -- update the actual clock first
             engine.set_beat_sec(clock.get_beat_sec())
             if params.lookup['delay_sync'] ~= nil and params:get('delay_sync') ~= 1 then
-                params:set('delay_sync', params:get('delay_sync'))
+                -- bang, not set: setting the same value again does nothing
+                params:lookup_param('delay_sync'):bang()
             end
         end)
     end
 ```
 
-**Lines 1380-1391**: capture-then-chain the clock_tempo action. Covered in chapter 13. The new action: call the original (updates the actual matron clock) + push beat_sec to SC + re-fire delay_sync to recompute synced delay time.
+**Lines 1389-1401**: capture-then-chain the clock_tempo action. Covered in chapter 13. The new action: call the original (updates the actual matron clock) + push beat_sec to SC + re-fire delay_sync to recompute synced delay time. The re-fire is a `bang()`, which runs the action again with the current value; `params:set` with the value it already has does nothing, so the synced delay would not follow the new tempo.
 
 ```lua
     Midi.init()
 ```
 
-**Line 1393**: initialize the MIDI-out role module, which connects to its vport. The MIDI-in synth needs no call here: `params:bang()` above already ran the `midi_input_device` and `midi_input_role` actions, which connect its keyboard port and allocate its voice.
+**Line 1403**: initialize the MIDI-out role module, which connects to its vport. The MIDI-in synth needs no call here: `params:bang()` above already ran the `midi_input_device` and `midi_input_role` actions, which connect its keyboard port and allocate its voice.
 
 ```lua
     -- Row 8 col 16 ↔ LEVELS monitor_level: wrap norns' own action so the
@@ -1054,11 +1079,8 @@ In-place table mutation for `history` is critical: reassigning the local would o
         params:set('cell_' .. x .. '_2_role', role_idx)
     end
     -- Refresh one-shot source and accent visibility
-    do
-        local VoiceParams = include 'lib/voice_params'
-        for slot = 1, 12 do
-            VoiceParams._update_oneshot_visibility(slot)
-        end
+    for slot = 1, 12 do
+        VoiceParams._update_oneshot_visibility(slot)
     end
     for y = 2, 8, 2 do
         local max_x = (y == 8) and 12 or 16
@@ -1085,7 +1107,7 @@ In-place table mutation for `history` is critical: reassigning the local would o
     end
 ```
 
-**Lines 1395-1447**: install the monitor-level wrapper, then force a visibility refresh on every mode-driven param.
+**Lines 1405-1454**: install the monitor-level wrapper, then force a visibility refresh on every mode-driven param.
 
 The **monitor wrapper** is the mirror image of the `clock_tempo` capture-then-chain above it: grab norns' own `monitor_level` action, replace it with one that calls the original first (so the hardware monitor really changes) and then updates `Toggled[16][8]` and `grid_dirty`, and seed the LED from the current level. `cleanup` restores the original action.
 
@@ -1097,7 +1119,7 @@ The first loop also re-fires each cell's role param, which (via the role action)
     Sequencer.start_all_clocks()
 ```
 
-**Line 1449**: spawn the 64 per-cell clock coroutines. The sequencer is now live.
+**Line 1456**: spawn the 64 per-cell clock coroutines. The sequencer is now live.
 
 ```lua
     screen_metro = metro.init()
@@ -1130,7 +1152,7 @@ The first loop also re-fires each cell's role param, which (via the role action)
     fire_decay_metro:start()
 ```
 
-**Lines 1452-1481**: set up the three metros.
+**Lines 1459-1488**: set up the three metros.
 
 - **`screen_metro`** at 15 fps: calls `redraw` unconditionally. (The redraw itself is fast; no dirty-flag optimization needed at 15 fps.)
 - **`grid_metro`** at 30 fps: calls `grid_redraw` only if `grid_dirty`. Dirty-flag optimization saves redraws when nothing's changed.
@@ -1147,7 +1169,7 @@ The first loop also re-fires each cell's role param, which (via the role action)
 end
 ```
 
-**Lines 1483-1490**: initialize crow, start MIDI controller feedback, and log readiness.
+**Lines 1490-1497**: initialize crow, start MIDI controller feedback, and log readiness.
 
 `MidiFeedback.init()` wraps norns' MIDI-CC handler and `midi.add`, and starts a 15 Hz metro that sends a CC whenever a mapped param's value no longer matches what its controller holds. It comes last so every param (and every LFO binding) exists before the first pass sends. See [chapter 21](21-midi_feedback.lua.md).
 
@@ -1157,6 +1179,7 @@ end
 function cleanup()
     MidiFeedback.cleanup()
     Sequencer.stop_all_clocks()
+    Midi.all_notes_off()
     Roles.free_all()
     -- Hand monitor_level its own action back. The level itself stays where
     -- the user left it: col 16 is just a shortcut to the LEVELS setting.
@@ -1171,10 +1194,11 @@ function cleanup()
 end
 ```
 
-**Lines 1495-1509**: symmetric teardown.
+**Lines 1502-1517**: symmetric teardown.
 
 - Stop MIDI controller feedback first (`MidiFeedback.cleanup()`): stops its metro and gives norns back its original MIDI-CC handler and `midi.add` (chapter 21, section 9).
 - Stop all clock coroutines.
+- End any sounding MIDI note (`Midi.all_notes_off()`), so unloading the script doesn't leave a note hanging on the device.
 - Free all SC voice instances.
 - Give `monitor_level` its original norns action back. Cleanup deliberately does **not** change the monitor level: col 16 is a shortcut to a system LEVELS setting, so it stays wherever the user left it (like any LEVELS change), rather than being reset on exit.
 - Stop the three metros (with `if` guards in case init failed early).
@@ -1190,20 +1214,20 @@ The kernel's `free` method is called separately by Norns (when the engine is unl
 
 ## Summary
 
-`schicksalslied.lua` is about 1,510 lines, but the line count is mostly in the repetitive `add_params` block — the architecturally meaningful surface is much smaller:
+`schicksalslied.lua` is about 1,520 lines, but the line count is mostly in the repetitive `add_params` block — the architecturally meaningful surface is much smaller:
 
 - ~100 lines of helpers (file_duration, crow_reinit, load_text_file).
 - ~120 lines of input handlers (keyboard, g.key, state_param_id_for).
 - ~60 lines of rendering (grid_redraw, redraw).
-- ~50 lines of panic.
+- ~60 lines of panic.
 - ~70 lines of key/enc/global_randomize.
-- ~770 lines of add_params (mostly delegating to voice_params and granular helpers).
+- ~760 lines of add_params (mostly delegating to voice_params and granular helpers).
 - ~200 lines of init (the most important block).
 - ~15 lines of cleanup.
 
 The patterns to internalize:
 
-- **Cross-include identity workaround**: `_G.GlobalSequencer` + `_G.GlobalRoles` set in init.
+- **`include_once`**: one shared copy of each module; only `_G.GlobalSequencer` is still set in init, for `voice_params.lua` and `grid_grain_params.lua`.
 - **State + amp pair pattern**: grid presses route through state params; state actions gate amps.
 - **`state_param_id_for(x, y)`** as the single source-of-truth mapping from grid cell to param ID.
 - **PSET sidecar via params.action_write/read/delete**: persist non-param script state.

@@ -1,6 +1,6 @@
 # Chapter 11 — `lib/sequencer.lua`
 
-The per-cell Sequins state + clock-loop module. **485 source lines.** This is the layer that turns "text + clock" into "music."
+The per-cell Sequins state + clock-loop module. **493 source lines.** This is the layer that turns "text + clock" into "music."
 
 The chapter has two main jobs. The first is to define the per-cell state that everything else in the Lua side reads from: a Sequins per cell holding the cell's text-as-bytes, plus tables for toggle state, momentary state, clock IDs, and fire-decay timers. The second job is the more architecturally interesting one — wiring up 64 simultaneous clock coroutines (one per toggle cell across rows 2, 4, 6, 8), each stepping through its assigned text at its own per-cell rate, dispatching to its role on every fire.
 
@@ -14,24 +14,24 @@ This chapter assumes chapter 09's coverage of `clock.run`, `clock.sync(rate)`, a
 -- lib/sequencer.lua — schicksalslied 2.0 per-cell sequins + clock-loop state
 
 local Sequins = require 'sequins'
-local Timing = include 'lib/timing'
+local Timing = include_once 'lib/timing'
 
 local Sequencer = {}
 ```
 
-**Lines 1-7**: file header + two imports.
+**Lines 1-15**: file header + two imports.
 
 - **`require 'sequins'`** uses standard Lua `require` (cached). Sequins is a system library on Norns. The require returns the constructor function.
-- **`include 'lib/timing'`** uses Norns's non-caching include. Returns the `Timing` module table. Used for `Timing.value(idx)`, `Timing.rate_value(idx)`, `Timing.OPTIONS`, `Timing.RATE_OPTIONS`.
+- **`include_once 'lib/timing'`** loads the file once per script load and returns the `Timing` module table. `include_once` is a global function defined at the top of `schicksalslied.lua`, not a Norns function: Norns's own `include` runs the file again on every call, so `include_once` remembers each file's table and hands every file the same one. Used for `Timing.value(idx)`, `Timing.rate_value(idx)`, `Timing.OPTIONS`, `Timing.RATE_OPTIONS`.
 
 `Sequencer = {}` starts the module table. Subsequent code adds fields directly.
 
 `★ Insight ─────────────────────────────────────`
-**Note the asymmetry**: `Sequins` uses `require` (cached), `Timing` uses `include` (re-execute every call). The choice matches each library's role:
-- `Sequins` is a foundational library — same instance everywhere is fine.
-- `Timing` is a project-local module that we might want to hot-reload during development.
+**Note the two kinds of loading**: `Sequins` uses `require` (Norns's library path, cached by Lua), `Timing` uses `include_once` (the script's own files, cached by the helper in `schicksalslied.lua`). Each does the same job for its kind of file:
+- `Sequins` is a system library, so plain `require` finds it.
+- `Timing` is a project-local file. Plain `include` would run it again for every file that asks, giving each its own copy of the module's tables. `include_once` makes every file share one.
 
-Both work for the script's purposes; the choice is about each module's lifecycle expectation, not a correctness requirement.
+Norns clears the script's globals when the next script loads, so the helper doesn't outlive the script.
 `─────────────────────────────────────────────────`
 
 ## The per-cell state tables
@@ -635,7 +635,7 @@ The triple-nested table structure is `Value_Mode[x][y][value_kind]`. The `value_
 ### `get_value`
 
 ```lua
-function Sequencer.get_value(x, y, value_kind)
+function Sequencer.get_value(x, y, value_kind, hold)
     local prefix = 'cell_' .. x .. '_' .. y .. '_' .. value_kind .. '_'
     local mode_param_id = prefix .. 'mode'
 
@@ -659,7 +659,7 @@ function Sequencer.get_value(x, y, value_kind)
     elseif mode_idx == 2 then
         local raw = params:get(prefix .. 'fixed_value')
         return rate_mode and Timing.rate_value(raw) or raw
-    elseif mode_idx == 3 then return Sequencer._user_value_step(x, y, value_kind)
+    elseif mode_idx == 3 then return Sequencer._user_value_step(x, y, value_kind, hold)
     elseif mode_idx == 4 then
         if rate_mode then
             local lo_idx = params:get(prefix .. 'random_min') or 1
@@ -675,11 +675,11 @@ function Sequencer.get_value(x, y, value_kind)
 end
 ```
 
-**Lines 415-456**: similar shape to `get_rate` but with the rate-vs-non-rate split.
+**Lines 416-457**: similar shape to `get_rate` but with the rate-vs-non-rate split. The optional fourth argument `hold` is passed on to mode 3 (see below); the sampler trigger cell uses it to read its paired rate cell.
 
 - **Mode 1 (lied)**: return nil. The caller (in cell_roles dispatchers) derives from bytes.
 - **Mode 2 (fixed)**: rate kind uses `Timing.rate_value(idx)`; position/duration return raw float.
-- **Mode 3 (user_seq)**: delegate to `_user_value_step`.
+- **Mode 3 (user_seq)**: delegate to `_user_value_step`, passing `hold` along.
 - **Mode 4 (random)**: rate kind uses `Timing.rate_value(math.random(lo_idx, hi_idx))` (option-typed); position/duration use raw float range.
 
 The `rate_mode = (value_kind == 'rate')` boolean determines whether to use the rate-options conversion. This is what makes rate values musical (always a fraction from `Timing.RATE_OPTIONS`) while position/duration are continuous.
@@ -688,7 +688,7 @@ The `rate_mode = (value_kind == 'rate')` boolean determines whether to use the r
 
 ```lua
 Sequencer._user_value_cursors = {}
-function Sequencer._user_value_step(x, y, value_kind)
+function Sequencer._user_value_step(x, y, value_kind, hold)
     if Sequencer._user_value_cursors[x] == nil then
         Sequencer._user_value_cursors[x] = {}
     end
@@ -697,41 +697,50 @@ function Sequencer._user_value_step(x, y, value_kind)
     end
     local prefix = 'cell_' .. x .. '_' .. y .. '_' .. value_kind .. '_'
     local num_steps = params:get(prefix .. 'num_steps') or 4
-    local cursor = (Sequencer._user_value_cursors[x][y][value_kind] or 0)
-        % num_steps + 1
-    Sequencer._user_value_cursors[x][y][value_kind] = cursor
+    local cursor = Sequencer._user_value_cursors[x][y][value_kind] or 0
+    if hold then
+        cursor = util.clamp(cursor, 1, num_steps)
+    else
+        cursor = cursor % num_steps + 1
+        Sequencer._user_value_cursors[x][y][value_kind] = cursor
+    end
     local raw = params:get(prefix .. 'step_' .. cursor .. '_value')
     if value_kind == 'rate' then return Timing.rate_value(raw) end
     return raw
 end
 ```
 
-**Lines 458-474**: per-cell per-kind step cursor. Triple-nested structure: `_user_value_cursors[x][y][value_kind]`. Each kind cycles independently.
+**Lines 459-479**: per-cell per-kind step cursor. Triple-nested structure: `_user_value_cursors[x][y][value_kind]`. Each kind cycles independently. Normally each call moves the cursor on one step and returns that step's value. With `hold` set, the cursor stays where it is (clamped into `1..num_steps`, so a cursor that has never moved reads step 1) and the call returns the current step without advancing it. This lets a cell that doesn't own the cursor read it: the sampler trigger reads its paired rate cell with `hold`, so only the rate cell's own firing steps the rate sequence.
 
 `★ Insight ─────────────────────────────────────`
 **Per-kind cursors mean position, duration, and rate cycle independently within the same cell.** If position has 4 steps and rate has 3 steps, position cycles 1→2→3→4→1→2→... while rate cycles 1→2→3→1→2→3→1→... Two independent rhythmic patterns from one cell.
 
 This is a subtle but powerful feature. You can set up a cell whose position varies on a 5-step cycle while rate varies on a 3-step cycle — that's a 15-step composite pattern with very irregular feel.
 
-**Note `step_<N>_value` (line 471)** vs `step_<N>_duration` (in `_user_seq_step`). Value-mode steps store a `value`; seq-mode steps store a `duration`. Different param IDs, different semantics. The naming convention follows the role: seq mode is about rate (durations of beats); value mode is about output values (frame positions or playback rates).
+**Note `step_<N>_value` (line 476)** vs `step_<N>_duration` (in `_user_seq_step`). Value-mode steps store a `value`; seq-mode steps store a `duration`. Different param IDs, different semantics. The naming convention follows the role: seq mode is about rate (durations of beats); value mode is about output values (frame positions or playback rates).
 `─────────────────────────────────────────────────`
 
 ## The reset helper
 
 ```lua
 function Sequencer.reset_all_seq_modes_to_default()
-    Sequencer._init_seq_modes()
+    for y = 2, 8, 2 do
+        local max_x = (y == 8) and 12 or 16
+        for x = 1, max_x do
+            params:set(string.format('cell_%d_%d_seq_mode', x, y), 1)
+        end
+    end
     print('Sequencer: all seq modes reset to default')
 end
 ```
 
-**Lines 478-483**: a one-shot reset called from a global trigger param. Just re-runs `_init_seq_modes`, which repopulates the `Seq_Mode` table with the per-column defaults. The print is a confirmation in the matron log.
+**Lines 483-491**: a one-shot reset called from a global trigger param. It loops over the toggle rows (2, 4, 6, 8; row 8 has only 12 columns) and sets each cell's `seq_mode` param back to option 1 (lied), the default. The print is a confirmation in the matron log.
 
-The function doesn't directly touch params — once Sub-plan C is wired, the params override the in-memory `Seq_Mode` anyway. A future improvement would be to also push the defaults back to the params (so the user can see what changed). For now, this just resets the fallback behavior.
+Setting the params is the point: the clock loops read the live params, so the change takes effect at once and the params menu shows it. (The in-memory `Seq_Mode` table is only a fallback for before the params exist.)
 
 ## Summary
 
-`sequencer.lua` is 485 lines of cohesive state + logic. The patterns to internalize:
+`sequencer.lua` is 493 lines of cohesive state + logic. The patterns to internalize:
 
 - **Per-cell state via `[x][y]` indexed tables.**
 - **In-place Sequins mutation via `:settable`** — the cell's clock loop sees changes immediately.

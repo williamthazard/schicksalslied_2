@@ -22,7 +22,7 @@ Sections:
 -- lib/grid_grain_params.lua — granular delay params block
 -- Spec §6: master amps + fb patch surface + buried + per-grain LFO rates × 8.
 
-local Roles = include 'lib/cell_roles'
+local Roles = include_once 'lib/cell_roles'
 
 local Grain = {}
 ```
@@ -305,9 +305,9 @@ The comment notes the param takes effect on the NEXT granular allocation — not
 ```lua
 function Grain.randomize_all_rates()
     for n = 0, 3 do
-        params:set('grain_' .. n .. '_pan_rate', math.random(10, 6400) / 100)
-        params:set('grain_' .. n .. '_cutoff_rate', math.random(10, 6400) / 100)
-        params:set('grain_' .. n .. '_res_rate', math.random(10, 6400) / 100)
+        params:set('grain_' .. n .. '_pan_rate', math.random(100, 6400) / 100)
+        params:set('grain_' .. n .. '_cutoff_rate', math.random(100, 6400) / 100)
+        params:set('grain_' .. n .. '_res_rate', math.random(100, 6400) / 100)
     end
     print('Grain LFO rates randomized.')
 end
@@ -317,7 +317,7 @@ end
 
 Iterates the 4 grains × 3 rates. For each, set a random value via `params:set(pid, new_value)`. Setting a param fires its action, which dispatches to the kernel — so the new rates propagate to SC immediately.
 
-`math.random(10, 6400) / 100` produces a float in [0.10, 64.00] with 0.01 step granularity. Matches the controlspec's range (1-64) but allows finer-grained values than the integer-only `math.random` produces directly.
+`math.random(100, 6400) / 100` produces a float in [1.00, 64.00] with 0.01 step granularity. Matches the controlspec's range (1-64) exactly, and allows finer-grained values than the integer-only `math.random` produces directly.
 
 `print('Grain LFO rates randomized.')` is a log line so the user can confirm the action fired.
 

@@ -1,6 +1,6 @@
 # `lib/midi_role.lua` — Line-by-Line
 
-The MIDI-output role implementation. **110 lines**. Used by `cell_roles.lua`'s `dispatch_row_2['MIDI']` when a row-2 cell is configured to send MIDI notes to an external device.
+The MIDI-output role implementation. **111 lines**. Used by `cell_roles.lua`'s `dispatch_row_2['MIDI']` when a row-2 cell is configured to send MIDI notes to an external device.
 
 Conceptual context: [chapter 12](12-cell_roles.lua.md) (where the MIDI role's dispatcher is registered) and [chapter 19](19-schicksalslied.lua.md) (MIDI init).
 
@@ -9,10 +9,10 @@ Sections:
 1. Header + state (lines 1-17)
 2. `build_device_list` (lines 19-30)
 3. `init` and `connect_device` (lines 32-44)
-4. `dispatch` — the main entry point (lines 46-84)
-5. `all_notes_off` (lines 86-95)
-6. `on_channel_change` (lines 97-108)
-7. Module return (line 110)
+4. `dispatch` — the main entry point (lines 46-85)
+5. `all_notes_off` (lines 87-96)
+6. `on_channel_change` (lines 98-109)
+7. Module return (line 111)
 
 ## 1. Header and state
 
@@ -105,20 +105,21 @@ end
 ```lua
 function Midi.dispatch(x, y, seq)
     if Midi.device == nil then return end
-    local Roles = include 'lib/cell_roles'
+    local Roles = include_once 'lib/cell_roles'
     local cell_id = string.format("%d_%d", x, y)
-    local channel = params:get('cell_' .. x .. '_2_midi_channel') or 1
+    local channel = params:get('cell_' .. x .. '_2_midi_channel') or 0
+    if channel == 0 then channel = params:get('midi_default_channel') end
     local offset = params:get('cell_' .. x .. '_2_pitch_offset') or 0
     local note = Roles.quantize_note(seq() % 32 + 49 + offset)
     local vel = math.min(127, seq() % 32 + 49)
 ```
 
-**Lines 49-59**: dispatcher start. Walk through:
+**Lines 49-60**: dispatcher start. Walk through:
 
 - **Guard**: if no device, return immediately. Defensive against early use.
-- **`include 'lib/cell_roles'`**: scoped to inside the function to avoid the circular dependency `cell_roles → midi_role → cell_roles`. The include is fresh per call but cheap. The function only uses `Roles.quantize_note`, which is a pure function — no cross-include identity issues.
+- **`include_once 'lib/cell_roles'`**: scoped to inside the function to avoid the circular dependency `cell_roles → midi_role → cell_roles`. `include_once` (defined at the top of `schicksalslied.lua`, chapter 19) loads a file once and hands every caller the same table, so this call only looks up the `cell_roles` that is already loaded. The function only uses `Roles.quantize_note`, which is a pure function.
 - **`cell_id`**: the string ID for this cell.
-- **`channel`**: read the per-cell MIDI channel param. Default 1.
+- **`channel`**: read the per-cell MIDI channel param. Its default is 0, shown as 'default' in the menu; 0 means "use the `midi_default_channel` param", so the next line swaps it for that value.
 - **`offset`**: read the per-cell pitch offset (in semitones). Default 0.
 - **`note`**: read one byte from sequins, map to MIDI note range using `seq() % 32 + 49 + offset`, then quantize to the global scale.
 - **`vel`**: read another byte, map to velocity 49-80, cap at 127.
@@ -126,11 +127,11 @@ function Midi.dispatch(x, y, seq)
 The byte-to-note math is identical to TriSin's and Ringer's (chapter 08): `byte % 32 + 49` produces a MIDI note in 49-80 (C#3-G#5).
 
 `★ Insight ─────────────────────────────────────`
-**The "include inside the function" pattern** dodges Lua's circular-dependency limitation. `cell_roles.lua` requires `midi_role.lua` at its top level. If `midi_role.lua` required `cell_roles.lua` at its top level, you'd have a chicken-and-egg: cell_roles couldn't fully load until midi_role finished, but midi_role's top-level include needs cell_roles to be loaded.
+**The "include inside the function" pattern** dodges Lua's circular-dependency limitation. `cell_roles.lua` includes `midi_role.lua` at its top level. If `midi_role.lua` included `cell_roles.lua` at its top level, you'd have a chicken-and-egg: cell_roles couldn't fully load until midi_role finished, but midi_role's top-level include needs cell_roles to be loaded.
 
-Moving the include inside the function defers it. By the time `dispatch` is called, both modules have fully loaded; the include resolves to the already-cached table. The cost is one table lookup per dispatch (Norns's `include` does have an internal cache despite the surface-level "no caching" behavior — wait, actually it doesn't. See chapter 06 for the full story. The cost here is a fresh include per dispatch, but it's still cheap because the file is small and parsing is fast).
+Moving the include inside the function defers it. By the time `dispatch` is called, both modules have fully loaded, and `include_once` returns the table it already holds for `cell_roles`. The cost is one table lookup per dispatch. Plain norns `include` would not do here: it runs the file again on every call, so each dispatch would build a whole new copy of `cell_roles`.
 
-**A cleaner alternative**: declare a forward-reference `Midi.cell_roles_module = nil` at the top, set it from outside after both modules are loaded. The current approach is simpler at the cost of repeated includes per dispatch.
+**A cleaner alternative**: declare a forward-reference `Midi.cell_roles_module = nil` at the top, set it from outside after both modules are loaded. The current approach is simpler at the cost of one lookup per dispatch.
 `─────────────────────────────────────────────────`
 
 ```lua
@@ -142,7 +143,7 @@ Moving the include inside the function defers it. By the time `dispatch` is call
     Midi.device:note_on(note, vel, channel)
 ```
 
-**Lines 64-69**: send the note-off for any active note from this cell, then send the new note-on.
+**Lines 65-70**: send the note-off for any active note from this cell, then send the new note-on.
 
 The `nil` in `note_off(prev.note, nil, prev.channel)` is the velocity arg. Norns's `midi:note_off(note, vel, ch)` accepts nil velocity (omits it from the MIDI message, which defaults to 64 on most receivers).
 
@@ -161,7 +162,7 @@ Updating `active_notes[cell_id]` BEFORE sending the note-on ensures the table re
 end
 ```
 
-**Lines 75-84**: schedule the note-off after `gate_time` seconds.
+**Lines 76-85**: schedule the note-off after `gate_time` seconds.
 
 The closure captures `note` and `channel` — the exact pair that was sent. So even if the user changes channel or the cell retriggers with a new note before the gate time expires, this closure's note_off targets the original on's exact channel and note.
 
@@ -204,9 +205,9 @@ function Midi.all_notes_off()
 end
 ```
 
-**Lines 89-95**: enumerate active notes and send note_off for each. After: clear the table.
+**Lines 90-96**: enumerate active notes and send note_off for each. After: clear the table.
 
-Called from panic handlers (in `schicksalslied.lua`'s panic flow). Cleanly silences every MIDI cell's currently-sounding note without affecting other notes the device might be playing from other sources.
+Called from panic (in `schicksalslied.lua`'s panic flow) and from `cleanup`, so unloading the script ends a sounding note too. Cleanly silences every MIDI cell's currently-sounding note without affecting other notes the device might be playing from other sources.
 
 The `pairs(Midi.active_notes)` iteration is non-deterministic order, which is fine — note-offs are independent and order doesn't matter.
 
@@ -223,7 +224,7 @@ function Midi.on_channel_change(x, y)
 end
 ```
 
-**Lines 101-108**: handle a cell's MIDI channel changing mid-sequence.
+**Lines 102-109**: handle a cell's MIDI channel changing mid-sequence.
 
 Called from the `cell_X_2_midi_channel` param action (defined in `voice_params.lua`). The scenario: a cell is currently sounding a note on channel 5; the user changes the channel param to channel 7. Without this handler, the cell's currently-active note (on channel 5) would never get a note_off because all subsequent dispatches send on channel 7. The handler:
 
@@ -245,7 +246,7 @@ After this, the next dispatch on this cell sends a note_on on the new channel cl
 return Midi
 ```
 
-**Line 110**: standard return.
+**Line 111**: standard return.
 
 ## Summary
 

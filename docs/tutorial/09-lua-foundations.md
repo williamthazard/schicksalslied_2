@@ -2,7 +2,7 @@
 
 ## What you'll learn
 
-The Lua idioms specific to Norns that this script relies on: `params:add{...}` and the param tree, `clock.run` / `clock.sync` / `clock.sleep` and the absolute-vs-relative timing distinction, the `sequins` library, grid/screen handler shapes, `metro` for timer-driven redraws, and Norns's `include` (which is **not** a caching `require`). We'll also cover the `_G.GlobalSequencer` cross-include identity workaround that appears throughout this script's Lua side.
+The Lua idioms specific to Norns that this script relies on: `params:add{...}` and the param tree, `clock.run` / `clock.sync` / `clock.sleep` and the absolute-vs-relative timing distinction, the `sequins` library, grid/screen handler shapes, `metro` for timer-driven redraws, and Norns's `include` (which is **not** a caching `require`). We'll also cover the `include_once` function that this script's Lua side uses to load its files.
 
 This chapter is a primer for the Lua side. If you write Norns scripts regularly, you can skim it. If you're new to Norns, slow down — chapters 07-10 assume you can read and write the code patterns introduced here.
 
@@ -348,32 +348,36 @@ local Sequencer = include 'lib/sequencer'
 print(Sequencer.dispatch_fn)   -- nil!  Different table!
 ```
 
-Each `include 'lib/sequencer'` re-executes `sequencer.lua` and returns a fresh table. The `dispatch_fn` set on schicksalslied.lua's local `Sequencer` is **not visible** to the `Sequencer` that voice_params.lua sees.
+Each `include 'lib/sequencer'` re-executes `sequencer.lua` and returns a fresh table. The `dispatch_fn` set on schicksalslied.lua's local `Sequencer` is **not visible** to the `Sequencer` that voice_params.lua sees. The MIDI role failed silently this way: `cell_roles.lua` and `voice_params.lua` each included `midi_role.lua`, so the cells played through a copy that never had a MIDI device, and no note was ever sent.
 
-### The `_G.GlobalSequencer` workaround
+### The `include_once` solution
 
-The script's solution: expose canonical instances via `_G` (Lua's global table):
+The script's solution: a small global function at the top of `schicksalslied.lua` that calls `include` only the first time and hands every caller the same table:
 
 ```lua
--- in schicksalslied.lua's init:
-local Sequencer = include 'lib/sequencer'
-_G.GlobalSequencer = Sequencer
+local modules = {}
+function include_once(file)
+    if modules[file] == nil then modules[file] = include(file) end
+    return modules[file]
+end
+
+local Sequencer  = include_once 'lib/sequencer'
 ```
 
 ```lua
 -- in voice_params.lua:
-local Seq = _G.GlobalSequencer
-print(Seq.dispatch_fn)   -- works
+local Roles = include_once 'lib/cell_roles'
+-- the very same table schicksalslied.lua holds
 ```
 
-Anywhere in the codebase that needs to read or modify shared state writes `_G.GlobalSequencer` or `_G.GlobalRoles` instead of going through `include` again. This sidesteps the cross-include identity bug entirely.
+Every file in the codebase loads its modules with `include_once` instead of `include`, so they all share one copy and one state. `include_once` is not a norns function: it is defined by this script, and norns clears the script's globals when the next script loads. A few param actions still reach the sequencer through `_G.GlobalSequencer`, which `init` sets once the sequencer exists.
 
 `★ Insight ─────────────────────────────────────`
-**This bug shape — multiple includes producing multiple module instances — is unique to Norns Lua.** It does not exist in standard Lua (where `require` caches), in JavaScript (where modules cache), in Python (similarly cached), etc. If you've worked in a language with module caching as default, you will not expect this and will be surprised by it. The script's `_G.Global*` pattern is the documented workaround.
+**This bug shape — multiple includes producing multiple module instances — is unique to Norns Lua.** It does not exist in standard Lua (where `require` caches), in JavaScript (where modules cache), in Python (similarly cached), etc. If you've worked in a language with module caching as default, you will not expect this and will be surprised by it. The script's `include_once` is the cure: one load, one shared table.
 
-**An alternative would have been to convert all `include` calls to `require`-style caching** at the script level. But Norns scripts conventionally use `include` because it supports re-loading during development. The pattern of "one canonical instance in `_G`" is the price of keeping `include`'s hot-reload behavior while having shared mutable state across modules.
+**An alternative would have been to convert all `include` calls to `require`.** But `require` can't find the script's own files (it searches the Lua path, not the script's directory), so `include_once` wraps `include` and adds the caching by hand.
 
-**Why use `include` at all instead of `require`?** Two reasons: (1) Norns's `include` resolves paths relative to the script's directory, which is convenient. (2) `include` re-executes on every call, which means edits to a lib file take effect on the next include without restarting the script (the script side anyway — SC class library still requires reboot). The hot-reload property is genuinely useful during development.
+**Why use `include` at all instead of `require`?** Norns's `include` resolves paths relative to the script's directory, which is convenient. And because `modules` is a local of the running script, loading the script again starts with an empty cache, so edits to a lib file take effect on the next script load without any extra step (the SC class library still requires a reboot).
 `─────────────────────────────────────────────────`
 
 ## Common pitfalls
@@ -401,7 +405,7 @@ You should be able to:
 - [ ] Use the Sequins library to create a cycling sequence and replace its underlying table in place.
 - [ ] Write a `g.key` handler that distinguishes press from release and reacts based on (x, y).
 - [ ] Write a basic `redraw()` function that uses `screen.clear`, `screen.move`, `screen.text`, and `screen.update`.
-- [ ] Explain why `include` requires the `_G.GlobalSequencer` workaround and when you'd use it.
+- [ ] Explain why a module loaded with plain `include` is not shared, and how `include_once` fixes it.
 
 If all six boxes check, you're ready for chapter 07.
 

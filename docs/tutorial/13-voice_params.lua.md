@@ -1,10 +1,8 @@
 # Chapter 13 — `lib/voice_params.lua`
 
-The per-voice / per-cell parameter declaration module. **1,328 source lines** — the largest Lua file in the project. This is where the user-facing params menu structure gets defined, one block helper at a time.
+The per-voice / per-cell parameter declaration module. **1,325 source lines** — the largest Lua file in the project. This is where the user-facing params menu structure gets defined, one block helper at a time.
 
-The file is mostly **block helpers**: functions that declare 9-90 params each, called from `schicksalslied.lua:add_params()` in a loop. The patterns repeat heavily, so this chapter establishes each pattern once and then summarizes repeated instances. Reading top-to-bottom, you'll see: how a per-slot sampler block is built (the canonical pattern), how it gets specialized for one-shots, how row-2 voice cells extend the pattern with role-aware dispatch, how dynamic visibility hides irrelevant params based on mode selection, how option-type Timing params replace continuous controlspecs for musical-grid timing, how the `_G.GlobalSequencer` / `_G.GlobalRoles` cross-include workaround appears in practice, how the action-wrapper pattern extends Norns's built-in clock_tempo action, and how the per-cell string assignment param makes the script fully gridless-capable.
-
-(The `Lines N-M` notes in this chapter were written against an earlier, shorter revision and are approximate; search the source for the quoted code.)
+The file is mostly **block helpers**: functions that declare 9-90 params each, called from `schicksalslied.lua:add_params()` in a loop. The patterns repeat heavily, so this chapter establishes each pattern once and then summarizes repeated instances. Reading top-to-bottom, you'll see: how a per-slot sampler block is built (the canonical pattern), how it gets specialized for one-shots, how row-2 voice cells extend the pattern with role-aware dispatch, how dynamic visibility hides irrelevant params based on mode selection, how option-type Timing params replace continuous controlspecs for musical-grid timing, how `include_once` gives every file the same `Roles` table while `_G.GlobalSequencer` still reaches the sequencer, how the action-wrapper pattern extends Norns's built-in clock_tempo action, and how the per-cell string assignment param makes the script fully gridless-capable.
 
 This chapter assumes chapter 09's coverage of params (cross-include identity in particular), chapter 11's value-mode and Timing distinction, and chapter 12's `cell_id` and role plumbing.
 
@@ -14,19 +12,19 @@ This chapter assumes chapter 09's coverage of params (cross-include identity in 
 -- lib/voice_params.lua — helpers for building per-voice / per-cell param blocks
 -- Spec §5 (samplers + one-shots), §9 (row-2 voices)
 
-local Roles  = include 'lib/cell_roles'
-local Midi   = include 'lib/midi_role'
-local Grain  = include 'lib/grid_grain_params'
-local Timing = include 'lib/timing'
+local Roles  = include_once 'lib/cell_roles'
+local Midi   = include_once 'lib/midi_role'
+local Grain  = include_once 'lib/grid_grain_params'
+local Timing = include_once 'lib/timing'
 
 local VoiceParams = {}
 ```
 
 **Lines 1-9**: file header + four imports + module table.
 
-The `include` calls return file-local references. Because Norns's `include` doesn't cache, **these references are NOT the same as the corresponding references in `schicksalslied.lua` or other includers** (the cross-include identity bug, chapter 09). For state that needs to be shared (e.g., `Roles.cell_role`, `Sequencer.history`), this file uses `_G.GlobalRoles` and `_G.GlobalSequencer` at runtime — the locals declared here serve only as IDE-level documentation, not actual runtime references.
+`include_once` is a global function defined at the top of `schicksalslied.lua` (it is not norns' own function). It loads a file once per script load and hands every file the same table, so **these references ARE the same tables that `schicksalslied.lua` and the other files hold** (chapter 09 covers why plain `include` doesn't do this). State shared with the rest of the script, such as `Roles.cell_role` and `Roles.polyphony`, is therefore written straight through the local `Roles`. The one exception is the sequencer: this file doesn't hold it as a local, so the actions reach it at call time through `_G.GlobalSequencer`.
 
-`Timing` is fine to use locally because it has no mutable state — it's a pure lookup module. `Midi` and `Grain` are used locally for their function exports; both have minimal mutable state.
+`Timing`, `Midi` and `Grain` are used locally for their function exports.
 
 ## The sampler block (canonical example: `add_sampler_block`)
 
@@ -168,15 +166,12 @@ Every action calls `engine.sampler_set_param(slot, 'sc_param_key', value)` — f
                 trigger_row = 6
             end
             local cell_id = string.format("%d_%d", trigger_col, trigger_row)
-            local R = _G.GlobalRoles or Roles
-            R.polyphony[cell_id] = v
+            Roles.polyphony[cell_id] = v
         end,
     }
 ```
 
-**Lines 79-100**: polyphony param. Integer 1-8, default 1. The action computes the trigger cell's (col, row), formats the cell_id string, and writes to `_G.GlobalRoles.polyphony[cell_id]`. This is read by `next_voice_key` in `cell_roles.lua` to know how many voice slots to round-robin through.
-
-Note the `_G.GlobalRoles or Roles` fallback — defensive against early-init where `_G.GlobalRoles` isn't set yet.
+**Lines 79-99**: polyphony param. Integer 1-8, default 1. The action computes the trigger cell's (col, row), formats the cell_id string, and writes to `Roles.polyphony[cell_id]`. This is read by `next_voice_key` in `cell_roles.lua` to know how many voice slots to round-robin through. Because `include_once` shares one `Roles` table, the write reaches the dispatcher directly.
 
 ### Send levels
 
@@ -207,7 +202,7 @@ Note the `_G.GlobalRoles or Roles` fallback — defensive against early-init whe
     }
 ```
 
-**Lines 101-124**: four send levels — dry, reverb, delay, granular. Same pattern: 0-2 range (except granular at 0-1), 0.01 step, all default 0 except dry (default 1 — the natural starting state).
+**Lines 100-123**: four send levels — dry, reverb, delay, granular. Same pattern: 0-2 range (except granular at 0-1), 0.01 step, all default 0 except dry (default 1 — the natural starting state).
 
 The four sends correspond to the four FX buses in `Lied.sc`. Setting `reverb_send` to a non-zero value routes the sampler's signal into the reverb chain; same for the other sends.
 
@@ -223,7 +218,7 @@ The four sends correspond to the four FX buses in `Lied.sc`. Setting `reverb_sen
 end
 ```
 
-**Lines 125-131**: a trigger param. Type `'trigger'` is a param that's not a value at all — it's a button. The action fires when the user "presses" it (selects + presses K3 in the params menu, or MIDI-triggers it).
+**Lines 124-130**: a trigger param. Type `'trigger'` is a param that's not a value at all — it's a button. The action fires when the user "presses" it (selects + presses K3 in the params menu, or MIDI-triggers it).
 
 ## Randomize helper for samplers
 
@@ -236,7 +231,7 @@ function VoiceParams.randomize_sampler(slot)
 end
 ```
 
-**Lines 134-139**: set the four most-musical params to random values. Each `params:set` fires the corresponding action, which propagates to SC.
+**Lines 133-138**: set the four most-musical params to random values. Each `params:set` fires the corresponding action, which propagates to SC.
 
 The choice of which params to randomize is editorial: amp, cutoff, resonance, pan are the ones most likely to produce interesting variation. The send levels and slews are deliberately NOT randomized — those are more "set-and-forget" params where the user typically wants a specific routing they configured.
 
@@ -274,7 +269,7 @@ function VoiceParams.add_oneshot_block(slot)
 end
 ```
 
-**Lines 145-240**: walks the same shape as sampler. We're skipping the per-param annotation because they're identical to sampler.
+**Lines 144-238**: walks the same shape as sampler. We're skipping the per-param annotation because they're identical to sampler.
 
 The only meaningful difference: the polyphony action uses `string.format("%d_%d", slot, 8)` directly because one-shots already use the slot number as the column.
 
@@ -331,24 +326,22 @@ To load a folder, the user picks **any file inside it** with the file browser; `
 
 ```lua
 function VoiceParams.claim_oneshot_source(slot, kind, key, count)
-    local R = _G.GlobalRoles or Roles
-    local cur = R.oneshot_sources[slot]
+    local cur = Roles.oneshot_sources[slot]
     if cur and cur.kind == kind and cur.key == key then return false end
-    R.oneshot_sources[slot] = { kind = kind, key = key, count = count }
+    Roles.oneshot_sources[slot] = { kind = kind, key = key, count = count }
     return true
 end
 
 function VoiceParams.clear_oneshot(slot)
-    local R = _G.GlobalRoles or Roles
     -- Every load claims the slot first, so no claim means SC holds nothing
     -- (and has nothing in flight): skip the redundant clear at boot/bang.
-    if R.oneshot_sources[slot] == nil then return end
-    R.oneshot_sources[slot] = nil
+    if Roles.oneshot_sources[slot] == nil then return end
+    Roles.oneshot_sources[slot] = nil
     engine.oneshot_clear(slot)
 end
 ```
 
-`Roles.oneshot_sources[slot] = { kind, key, count }` records what SC holds for each slot (`kind` is `'file'` or `'folder'`, `key` the path or directory, `count` the number of samples). It lives on the canonical `_G.GlobalRoles` table, which the dispatcher in chapter 12 reads. `claim_oneshot_source` **dedupes**: it returns false when the slot already holds that same file or directory, so repeat bangs (`params:bang()`, PSET recall, E3 stepping over files of one folder) don't reload it. `clear_oneshot` returns early when `oneshot_sources[slot]` is nil. Every load claims the slot first, so no claim means SC holds nothing (and has nothing in flight), and the clear would be redundant. This removes the pointless `oneshot_clear` calls at boot and on `params:bang()`. Otherwise it forgets the record and sends `engine.oneshot_clear`.
+`Roles.oneshot_sources[slot] = { kind, key, count }` records what SC holds for each slot (`kind` is `'file'` or `'folder'`, `key` the path or directory, `count` the number of samples). It lives on the shared `Roles` table, which the dispatcher in chapter 12 reads. `claim_oneshot_source` **dedupes**: it returns false when the slot already holds that same file or directory, so repeat bangs (`params:bang()`, PSET recall, E3 stepping over files of one folder) don't reload it. `clear_oneshot` returns early when `oneshot_sources[slot]` is nil. Every load claims the slot first, so no claim means SC holds nothing (and has nothing in flight), and the clear would be redundant. This removes the pointless `oneshot_clear` calls at boot and on `params:bang()`. Otherwise it forgets the record and sends `engine.oneshot_clear`.
 
 ```lua
 local AUDIO_EXTS = { wav = true, aif = true, aiff = true, flac = true }
@@ -388,7 +381,7 @@ function VoiceParams.randomize_granular()
 end
 ```
 
-**Lines 242-252**: same shape as `randomize_sampler`. The granular randomize delegates to `Grain.randomize_all_rates()` (defined in `grid_grain_params.lua`).
+**Lines 473-483**: same shape as `randomize_sampler`. The granular randomize delegates to `Grain.randomize_all_rates()` (defined in `grid_grain_params.lua`).
 
 ## The big one: `add_row2_cell_block` — role-aware per-cell params
 
@@ -425,10 +418,9 @@ function VoiceParams.add_row2_cell_block(x)
         default = VoiceParams._default_role_index(x),
         action = function(role_idx)
             local role = ROLE_NAMES[role_idx]
-            local R = _G.GlobalRoles or Roles
-            local prev_role = R.cell_role[x]
-            R.cell_role[x] = role
-            local prev_alloc = R.allocated[cell_id]
+            local prev_role = Roles.cell_role[x]
+            Roles.cell_role[x] = role
+            local prev_alloc = Roles.allocated[cell_id]
             if prev_alloc and prev_alloc ~= role then
                 if prev_alloc == 'TriSin' then
                     engine.trisin_free(cell_id)
@@ -437,7 +429,7 @@ function VoiceParams.add_row2_cell_block(x)
                 elseif prev_alloc == 'Sine' then
                     engine.sine_free(cell_id)
                 end
-                R.allocated[cell_id] = nil
+                Roles.allocated[cell_id] = nil
             end
             VoiceParams._update_row2_visibility(x, role)
             -- The new role's SC voice starts at SynthDef defaults; push this
@@ -447,10 +439,10 @@ function VoiceParams.add_row2_cell_block(x)
     }
 ```
 
-**Lines 261-296**: the role param. `ROLE_NAMES` is the canonical list mirroring `Roles.ENUM` (chapter 12). Sine is first, which is also the default for every cell.
+**Lines 503-529**: the role param. `ROLE_NAMES` is the canonical list mirroring `Roles.ENUM` (chapter 12). Sine is first, which is also the default for every cell.
 
 The action does four things:
-1. **Update `R.cell_role[x]`** with the new role string. (Note `R = _G.GlobalRoles or Roles` — the cross-include workaround.)
+1. **Update `Roles.cell_role[x]`** with the new role string.
 2. **Free any previously-allocated SC voice** for this cell, if the previous role was Sine/TriSin/Ringer AND the new role differs.
 3. **Update param visibility** to show role-relevant params and hide irrelevant ones.
 4. **Re-push this cell's values to the new role's voice** with `reapply_row2_cell(x)`, but only when the role actually changed (`prev_role ~= role`). A fresh voice is created with SynthDef defaults, and the cell's `*_set_param` actions route by role, so without this step the params the user had already dialed in (amp, sends, hz offset, ...) would never reach the new voice. See the re-firing section below.
@@ -475,7 +467,7 @@ The "free previous" step matters: if cell 5 was TriSin (alloc'd a TriSin instanc
     }
 ```
 
-**Lines 300-312**: same shape as sampler state. The difference: when turning on, also call `Roles.ensure_allocated(x, 2)` — this guarantees the SC voice is allocated before the first fire. (Without this, the first fire's `ensure_allocated` inside the dispatcher would be called from the clock coroutine; pre-allocating is a tiny optimization that also lets us see "voice allocated" messages immediately on toggle.)
+**Lines 533-545**: same shape as sampler state. The difference: when turning on, also call `Roles.ensure_allocated(x, 2)` — this guarantees the SC voice is allocated before the first fire. (Without this, the first fire's `ensure_allocated` inside the dispatcher would be called from the clock coroutine; pre-allocating is a tiny optimization that also lets us see "voice allocated" messages immediately on toggle.)
 
 ### Cell string + seq mode delegations
 
@@ -484,7 +476,7 @@ The "free previous" step matters: if cell 5 was TriSin (alloc'd a TriSin instanc
     VoiceParams.add_cell_seq_mode_block(x, 2)
 ```
 
-**Lines 315-318**: delegates to other functions (covered later in this walkthrough).
+**Lines 547-551**: delegates to other functions (covered later in this walkthrough).
 
 ### Shared params
 
@@ -503,14 +495,13 @@ The "free previous" step matters: if cell 5 was TriSin (alloc'd a TriSin instanc
         name = 'cell ' .. x .. ' polyphony',
         min = 1, max = 8, default = 4,
         action = function(v)
-            local R = _G.GlobalRoles or Roles
-            R.polyphony[cell_id] = v
+            Roles.polyphony[cell_id] = v
         end,
     }
     -- ... [4 send levels: dry, reverb, delay, granular] ...
 ```
 
-**Lines 320-386**: shared params (amp, amp_slew, pan, pan_slew, polyphony, 4 sends; plus `hz_offset` after the pitch offset). The action of each amp/pan/pan_slew/sends call dispatches via `VoiceParams._set_cell_param(x, key, v)`, which routes to the active role's setParam (defined below). Polyphony writes directly to `_G.GlobalRoles.polyphony`.
+**Lines 554-618**: shared params (amp, amp_slew, pan, pan_slew, polyphony, 4 sends; plus `hz_offset` after the pitch offset). The action of each amp/pan/pan_slew/sends call dispatches via `VoiceParams._set_cell_param(x, key, v)`, which routes to the active role's setParam (defined below). Polyphony writes directly to `Roles.polyphony`.
 
 ### Pitch offset
 
@@ -533,7 +524,7 @@ The "free previous" step matters: if cell 5 was TriSin (alloc'd a TriSin instanc
     }
 ```
 
-**Lines 388-404**: pitch offset in semitones, -36 to +36 (three octaves up/down). The `formatter` function is Norns's hook for customizing how the value displays in the params menu. The formatter:
+**Lines 621-636**: pitch offset in semitones, -36 to +36 (three octaves up/down). The `formatter` function is Norns's hook for customizing how the value displays in the params menu. The formatter:
 
 - Always shows `'+N st'` or `'-N st'` (signed semitones).
 - Adds a parenthetical hint for special intervals: unison, octave multiples, perfect 5ths, perfect 4ths.
@@ -562,7 +553,7 @@ So the user sees `'+12 st (+1 oct)'` or `'-7 st (-P5)'` instead of just a number
     --      cutoff, cutoff_env, resonance, freq_slew] ...
 ```
 
-**Lines 407-518**: 16 TriSin-specific params (the envelope and `freq_slew` ones are also routed to Sine voices by `_set_trisin_only`). Each action calls `VoiceParams._set_trisin_only(x, sc_key, v)`, which writes to SC ONLY IF the cell's current role is TriSin (the function checks; we'll see it below). This makes the params safe to define for all cells — even if the cell is currently set to Ringer, writes here are silently dropped.
+**Lines 648-759**: 16 TriSin-specific params (the envelope and `freq_slew` ones are also routed to Sine voices by `_set_trisin_only`). Each action calls `VoiceParams._set_trisin_only(x, sc_key, v)`, which writes to SC ONLY IF the cell's current role is TriSin (the function checks; we'll see it below). This makes the params safe to define for all cells — even if the cell is currently set to Ringer, writes here are silently dropped.
 
 The param names map to TriSin SynthDef args:
 - `fm_carrier_ratio` → SC arg `cRatio`
@@ -589,7 +580,7 @@ The param names map to TriSin SynthDef args:
     }
 ```
 
-**Lines 521-527**: a single Ringer-specific param. The `decay` param maps to Ringer's `index` SynthDef arg (which controls envelope release time via the formula `releaseTime: index.abs * 2` in `Ringer.sc`).
+**Lines 762-768**: a single Ringer-specific param. The `decay` param maps to Ringer's `index` SynthDef arg (which controls envelope release time via the formula `releaseTime: index.abs * 2` in `Ringer.sc`).
 
 ### MIDI-only param
 
@@ -598,14 +589,17 @@ The param names map to TriSin SynthDef args:
         type = 'number',
         id = 'cell_' .. x .. '_2_midi_channel',
         name = 'cell ' .. x .. ' midi channel',
-        min = 1, max = 16, default = 1,
+        min = 0, max = 16, default = 0,  -- 0 = 'midi default channel'
+        formatter = function(p)
+            return p:get() == 0 and 'default' or tostring(p:get())
+        end,
         action = function(_)
             Midi.on_channel_change(x, 2)
         end,
     }
 ```
 
-**Lines 530-538**: MIDI channel param. The action calls `Midi.on_channel_change(x, 2)` — a hook that lets the MIDI role respond to channel changes (e.g., re-create note-off coroutines if there's pending state).
+**Lines 771-782**: MIDI channel param, 0-16. 0 is the default and means "use the `midi default channel` param" (`Midi.dispatch` makes that substitution); the `formatter` shows it as `default`. The action calls `Midi.on_channel_change(x, 2)` — a hook that lets the MIDI role respond to channel changes: it sends a note-off for the cell's sounding note on its old channel, so the note isn't stranded.
 
 ### Per-cell randomize trigger
 
@@ -619,7 +613,7 @@ The param names map to TriSin SynthDef args:
 end
 ```
 
-**Lines 541-547**: the randomize trigger. Delegates to `randomize_row2_cell` (covered below).
+**Lines 785-790**: the randomize trigger. Delegates to `randomize_row2_cell` (covered below).
 
 ## Per-role helpers: routing param writes to the right SC method
 
@@ -633,7 +627,7 @@ function VoiceParams._default_role_index(x)
 end
 ```
 
-**Lines 550-556**: convert a column's default role name (from `Roles.ROW_2_DEFAULTS[x]`) to its index in `ROLE_NAMES`. Used by the role param's `default` field.
+**Lines 794-800**: convert a column's default role name (from `Roles.ROW_2_DEFAULTS[x]`) to its index in `ROLE_NAMES`. Used by the role param's `default` field.
 
 The lookup is O(N) but N is small (12 roles) and this only runs at init.
 
@@ -669,7 +663,7 @@ function VoiceParams._set_ringer_only(x, param_key, val)
 end
 ```
 
-**Lines 560-584**: three role-routing helpers.
+**Lines 804-832**: three role-routing helpers.
 
 - **`_set_cell_param`**: dispatches to the Sine, TriSin or Ringer voice based on current role. Used for shared params (amp, pan, hz_offset, etc.) that all three classes have.
 - **`_set_trisin_only`**: writes if the current role is TriSin, or Sine (Sine shares TriSin's volume envelope and `freq_slew` arguments; FM-only keys sent to a Sine voice are simply ignored by its SynthDef). Used for TriSin-style params.
@@ -680,7 +674,7 @@ Crow/JF/w/* roles have no SC voice — the role check filters out writes for tho
 `★ Insight ─────────────────────────────────────`
 **Why three helpers instead of one with a class-filter arg?** Because each helper is called from many param actions, and the param actions are easier to read when the routing is explicit (`_set_trisin_only(x, 'cRatio', v)` is obvious; `_set_role_param(x, 'cRatio', 'TriSin', v)` is less so). The duplication is intentional.
 
-**A subtle thing**: changes to a TriSin-only param while the cell is in Ringer mode are still **stored in the param** (params:get/set work normally), they just don't propagate to SC. When the user changes back to TriSin, the pre-existing param values WON'T retroactively apply to the now-allocated TriSin instance — the user would need to explicitly nudge each param. This is why `add_row2_cell_block` calls `Roles.ensure_allocated` in the state action (to allocate immediately, so subsequent param changes can propagate).
+**A subtle thing**: changes to a TriSin-only param while the cell is in Ringer mode are still **stored in the param** (params:get/set work normally), they just don't propagate to SC. When the user changes back to TriSin, the role action calls `reapply_row2_cell(x)` (see the re-firing section below), which re-fires every SC-bound param so the stored values reach the new voice. The state action's `Roles.ensure_allocated` call is a separate step: it allocates the voice immediately, so subsequent param changes can propagate.
 `─────────────────────────────────────────────────`
 
 ## Dynamic visibility by role (`_update_row2_visibility`)
@@ -729,7 +723,7 @@ function VoiceParams._update_row2_visibility(x, role)
 end
 ```
 
-**Lines 586-628**: dynamic visibility for row-2 params based on the current role.
+**Lines 835-880**: dynamic visibility for row-2 params based on the current role.
 
 Five lists of params:
 - `trisin_only` (11 params): FM, FM envelope, and filter params, TriSin-specific.
@@ -769,7 +763,7 @@ function VoiceParams.randomize_row2_cell(x)
 end
 ```
 
-**Lines 631-643**: role-aware randomize. Always randomizes amp + pan. If role is TriSin, also randomizes FM index, cutoff, resonance. If Ringer, randomizes decay. If Sine, randomizes the attack and release times.
+**Lines 883-898**: role-aware randomize. Always randomizes amp + pan. If role is TriSin, also randomizes FM index, cutoff, resonance. If Ringer, randomizes decay. If Sine, randomizes the attack and release times.
 
 This is more useful than blindly randomizing every param because cell parameters that don't apply to the current role wouldn't audibly change anything.
 
@@ -802,7 +796,7 @@ function VoiceParams.add_cell_seq_mode_block(x, y)
     }
 ```
 
-**Lines 649-663**: the mode param. Action: trigger visibility refresh.
+**Lines 903-917**: the mode param. Action: trigger visibility refresh.
 
 ```lua
     params:add{
@@ -814,7 +808,7 @@ function VoiceParams.add_cell_seq_mode_block(x, y)
     }
 ```
 
-**Lines 664-672**: scale for lied mode. Range 0.0625 (1/16) to 64. Step 0.0625 — so every encoder tick lands on a 1/16-beat multiple. Default is per-cell (8 for "lied row" cells, 1 otherwise).
+**Lines 918-926**: scale for lied mode. Range 0.0625 (1/16) to 64. Step 0.0625 — so every encoder tick lands on a 1/16-beat multiple. Default is per-cell (8 for "lied row" cells, 1 otherwise).
 
 The comment in the source notes: "step + min on the same 1/16-beat grid so integer values (1, 2, 4, 8, ...) are always exact multiples and reachable via encoder." This is a careful controlspec choice — without aligned step and min, the user could end up at 1.0625 (not a musical multiple) when scrolling.
 
@@ -828,7 +822,7 @@ The comment in the source notes: "step + min on the same 1/16-beat grid so integ
     }
 ```
 
-**Lines 677-683**: fixed_value option. Options come from `Timing.labels()` (28 musical fractions: 1/64, 1/32, ..., 32, 64). Default is the index closest to the per-cell default (computed by `_default_fixed_value`).
+**Lines 931-937**: fixed_value option. Options come from `Timing.labels()` (28 musical fractions: 1/64, 1/32, ..., 32, 64). Default is the index closest to the per-cell default (computed by `_default_fixed_value`).
 
 ```lua
     params:add{
@@ -848,7 +842,7 @@ The comment in the source notes: "step + min on the same 1/16-beat grid so integ
     }
 ```
 
-**Lines 684-698**: num_steps param. The action shows/hides step params based on the new num_steps value — BUT only if currently in user_seq mode (mode 3). In other modes, num_steps changes are silently stored but don't affect visibility.
+**Lines 938-952**: num_steps param. The action shows/hides step params based on the new num_steps value — BUT only if currently in user_seq mode (mode 3). In other modes, num_steps changes are silently stored but don't affect visibility.
 
 ```lua
     for s = 1, 8 do
@@ -862,7 +856,7 @@ The comment in the source notes: "step + min on the same 1/16-beat grid so integ
     end
 ```
 
-**Lines 699-707**: 8 step duration params. All default to "1 beat" (index 14 in Timing.OPTIONS).
+**Lines 953-961**: 8 step duration params. All default to "1 beat" (index 14 in Timing.OPTIONS).
 
 ```lua
     params:add{
@@ -881,7 +875,7 @@ The comment in the source notes: "step + min on the same 1/16-beat grid so integ
     }
 ```
 
-**Lines 708-721**: random min/max bounds. Default min = 1 beat, max = 16 beats — a useful range for random-rate cells.
+**Lines 962-975**: random min/max bounds. Default min = 1 beat, max = 16 beats — a useful range for random-rate cells.
 
 ```lua
     params:add{
@@ -893,7 +887,7 @@ The comment in the source notes: "step + min on the same 1/16-beat grid so integ
 end
 ```
 
-**Lines 726-731**: the phase param. Range 0-16 beats, 1/16-beat step. Applies in lied + fixed modes (modes 1 and 2 — see `step_for` in sequencer.lua). Use case: backbeat patterns where cell X fires on beat 0, 2, 4 (rate=2 phase=0) and cell Y fires on beat 1, 3, 5 (rate=2 phase=1).
+**Lines 980-986**: the phase param. Range 0-16 beats, 1/16-beat step. Applies in all modes, since `clock.sync` is shared by all rate computations. Use case: backbeat patterns where cell X fires on beat 0, 2, 4 (rate=2 phase=0) and cell Y fires on beat 1, 3, 5 (rate=2 phase=1).
 
 ### Default helpers
 
@@ -920,7 +914,7 @@ function VoiceParams._default_fixed_value(x, y)
 end
 ```
 
-**Lines 743-762**: three default helpers.
+**Lines 994-1013**: three default helpers.
 
 - `_default_seq_mode_index` always returns 1 (lied mode). The comment explains: "all cells default to lied (option index 1) regardless of cell. This loses the naherinlied-specific per-column starting rates but gives a consistent byte-driven starting behavior across the grid."
 - `_default_seq_scale` returns 8 for row 2 cols 3-8 (the sequins-derived columns from naherinlied); 1 otherwise.
@@ -959,7 +953,7 @@ function VoiceParams.add_cell_value_mode_block(x, y, value_kind, range_lo, range
     }
 ```
 
-**Lines 800-814**: mode param. Same shape as seq_mode but with `value_kind` in the prefix.
+**Lines 1051-1065**: mode param. Same shape as seq_mode but with `value_kind` in the prefix.
 
 ```lua
     local rate_mode = (value_kind == 'rate')
@@ -984,7 +978,7 @@ function VoiceParams.add_cell_value_mode_block(x, y, value_kind, range_lo, range
     end
 ```
 
-**Lines 819-838**: helper closure `add_value_param`. The structure branches on whether `value_kind == 'rate'`:
+**Lines 1070-1089**: helper closure `add_value_param`. The structure branches on whether `value_kind == 'rate'`:
 
 - **Rate kind**: use option-type param with `Timing.rate_labels()` (the signed-musical-fraction list).
 - **Non-rate (position/duration)**: use control-type param with a continuous range.
@@ -1020,7 +1014,7 @@ The closure captures `cs` (the controlspec) — for non-rate, we build one contr
 end
 ```
 
-**Lines 840-865**: the rest of the param block. Same structure as seq_mode: fixed_value, num_steps, 8 step values, random min/max. Each value uses `add_value_param` so the rate-vs-non-rate branching happens in one place.
+**Lines 1091-1116**: the rest of the param block. Same structure as seq_mode: fixed_value, num_steps, 8 step values, random min/max. Each value uses `add_value_param` so the rate-vs-non-rate branching happens in one place.
 
 The defaults are computed inline: rate mode defaults to 1 (native rate), 0.5 (half-speed for random min), 2 (double-speed for random max); non-rate defaults to the midpoint of the range.
 
@@ -1057,10 +1051,11 @@ function VoiceParams.reapply_row2_cell(x)
 end
 ```
 
-**Lines 874-889 (approx.)**: re-fire param actions so their `engine.*_set_param` calls push the current Lua values to a freshly-created SC instance. Two situations call them:
+**Lines 1127-1156**: re-fire param actions so their `engine.*_set_param` calls push the current Lua values to a freshly-created SC instance. Three situations call them:
 
 - **After a sampler or one-shot load**: `loadSampler`/`loadOneShot` create a fresh SC instance with SynthDef defaults. Without re-firing, the Lua-side values would silently diverge from SC. (For one-shots the kernel also carries the previous instance's live params across a reload; the re-fire covers the first load and any param that arrived mid-load.)
 - **After a row-2 role change** (`reapply_row2_cell`, called from the role action only when the role actually changed): the new voice starts at defaults, and every row-2 SC-bound action routes by the cell's *current* role, so banging them all only reaches the active voice. `ROW2_SC_KEYS` lists every row-2 param whose action forwards to SC (shared, FM, envelope, filter and decay).
+- **After a panic** (`reapply_row2_cell(x)` for all 16 cells): freeing the SC voices also drops their settings in SC, so panic sends each cell's current values again, and SC keeps them until the voice is allocated.
 
 The trick is **`params:lookup_param(pid):bang()`**: `bang()` runs the param's action with its current value. The action's `engine.sampler_set_param(slot, key, v)` lands in SC's pending-params cache if the instance is still mid-fork allocation; the kernel applies pending params at the end of the alloc fork.
 
@@ -1087,7 +1082,7 @@ function VoiceParams.bind_sequencer(seq)
 end
 ```
 
-**Lines 915-922**: install hooks on the Sequencer module. Called from `schicksalslied.lua:init()` after the canonical Sequencer is created. The hooks are how voice_params reacts to history mutations and cell assignments.
+**Lines 1176-1183**: install hooks on the Sequencer module. Called from `schicksalslied.lua:init()` after the canonical Sequencer is created. The hooks are how voice_params reacts to history mutations and cell assignments.
 
 ```lua
 local STRING_PARAM_TRUNCATE = 18
@@ -1109,7 +1104,7 @@ local function build_options_for_cell(custom_str)
 end
 ```
 
-**Lines 924-944**: build the option list for one cell's string param. Three categories:
+**Lines 1185-1205**: build the option list for one cell's string param. Three categories:
 
 - **Option 1: `'(none)'`** — always present, represents "cell is empty/silent."
 - **Option 2: `'(custom)'` or `'(grid: <text>)'`** — the display-only state. If the cell has a non-history string assigned, show its content (truncated to 18 chars).
@@ -1142,7 +1137,7 @@ function VoiceParams.add_cell_string_block(x, y)
 end
 ```
 
-**Lines 946-968**: declare the cell string param.
+**Lines 1207-1229**: declare the cell string param.
 
 The action branches on the selected option index:
 - **idx 1**: assign empty string. The `true` is the `silent` flag — don't fire the on_cell_assigned hook (which would re-fire this action and loop).
@@ -1161,7 +1156,7 @@ local STRING_CELLS = (function()
 end)()
 ```
 
-**Lines 971-979**: build the list of cells that have string params. Row 2 cols 1-16, row 4 cols 1-16, row 6 cols 1-16, row 8 cols 1-12. Total: 16 + 16 + 16 + 12 = 60 cells.
+**Lines 1232-1240**: build the list of cells that have string params. Row 2 cols 1-16, row 4 cols 1-16, row 6 cols 1-16, row 8 cols 1-12. Total: 16 + 16 + 16 + 12 = 60 cells.
 
 The immediately-invoked function pattern (IIFE) `(function() ... end)()` constructs the table at load time. After this, `STRING_CELLS` is a fixed array.
 
@@ -1191,7 +1186,7 @@ function VoiceParams.refresh_one_cell_string_param(x, y)
 end
 ```
 
-**Lines 983-1005**: refresh one cell's string param. Logic:
+**Lines 1244-1266**: refresh one cell's string param. Logic:
 
 1. Look up the param.
 2. Read the cell's stored string from `_cell_assigned_strings`.
@@ -1215,7 +1210,7 @@ function VoiceParams.refresh_all_cell_string_params()
 end
 ```
 
-**Lines 1009-1014**: refresh all 61 cells. Called when history changes (so option lists need updating across all cells). The single `_menu.rebuild_params()` at the end is more efficient than calling rebuild_params 61 times.
+**Lines 1270-1275**: refresh all 60 cells. Called when history changes (so option lists need updating across all cells). The single `_menu.rebuild_params()` at the end is more efficient than calling rebuild_params 60 times.
 
 ## State params for sampler rate cells
 
@@ -1235,7 +1230,7 @@ function VoiceParams.add_rate_cell_state_block(x, y)
 end
 ```
 
-**Lines 1021-1033**: declares a state param for sampler rate cells (rows 4/6 even cols). The shape mirrors the row-2 / sampler / one-shot state params, but with a per-cell ID using x/y directly.
+**Lines 1282-1294**: declares a state param for sampler rate cells (rows 4/6 even cols). The shape mirrors the row-2 / sampler / one-shot state params, but with a per-cell ID using x/y directly.
 
 Without this, rate cells would be the only toggle cells that don't have a state param — making MIDI mapping / gridless workflows incomplete. Adding this closes that gap.
 
@@ -1271,7 +1266,7 @@ function VoiceParams._update_value_mode_visibility(x, y, value_kind, mode_idx)
 end
 ```
 
-**Lines 1035-1062**: same shape as `_update_seq_mode_visibility` but for value-mode sub-params. Notable differences:
+**Lines 1296-1323**: same shape as `_update_seq_mode_visibility` but for value-mode sub-params. Notable differences:
 
 - No `scale` param (lied mode just returns nil for the value, and the dispatcher computes from bytes).
 - Step params use `step_N_value` (not `step_N_duration`).
@@ -1282,7 +1277,7 @@ end
 return VoiceParams
 ```
 
-**Line 1064**: the module table return. `include 'lib/voice_params'` returns this table.
+**Line 1325**: the module table return. `include_once 'lib/voice_params'` returns this table.
 
 ## Summary
 
@@ -1291,7 +1286,7 @@ return VoiceParams
 - **Block helper per "thing"**: `add_sampler_block(slot)`, `add_oneshot_block(slot)`, `add_row2_cell_block(x)`. Each adds a fixed number of params for one instance of the thing.
 - **Per-param `params:add{...}` declarations** with action closures that capture the per-instance context (slot, cell coords).
 - **`engine.<setter>(slot/cellId, key, v)`** in nearly every action — that's how Lua-side param changes propagate to SC.
-- **`_G.GlobalRoles` / `_G.GlobalSequencer` cross-include workaround**: every action that needs to write to a shared module reads through `_G.<ModuleName>`.
+- **`include_once` shares one table per module**: actions write shared state such as `Roles.polyphony` and `Roles.cell_role` straight through the local `Roles`. The one remaining `_G` hop is `_G.GlobalSequencer`, which the cell string and state actions use to reach the sequencer.
 - **Dynamic visibility helpers** for option-typed mode params (`_update_seq_mode_visibility`, `_update_value_mode_visibility`, `_update_row2_visibility`).
 - **`_menu.rebuild_params()` calls** at the end of every visibility-changing function — without these, the params menu wouldn't reflect the new state.
 - **Defensive `or default` fallbacks** in actions that read other params: the actions might fire before all params are added (during init), and defaults keep them from crashing.

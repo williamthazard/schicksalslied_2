@@ -115,7 +115,7 @@ These are the patterns this script's own development hit. Each comes with diagno
 
 What you see: matron prints "loading engine: Lied" and then "### SCRIPT ERROR: SUPERCOLLIDER FAIL". sclang shows nothing useful — just no output.
 
-**Most common cause**: a Lua-side cross-include identity bug. A param action calls `engine.<something>` before the engine's address has propagated, OR the script's `_G.GlobalSequencer` setup is broken so a param action reads a nil table.
+**Most common cause**: a Lua-side bug. A param action calls `engine.<something>` before the engine's address has propagated, OR `_G.GlobalSequencer` was not set up in time so a param action reads a nil table.
 
 **Diagnostic**: in the matron REPL after the error, try `print(_G.GlobalSequencer.history)`. If nil, the global wasn't set. Trace the init flow (chapter 19): is `_G.GlobalSequencer = Sequencer` happening before `add_params`?
 
@@ -182,11 +182,11 @@ What you see: sclang prints this, the sampler is silent on trigger.
 
 What you see: a param action throws "attempt to index a nil value" on `Sequencer.history` or `Roles.cell_role` or similar.
 
-**Cause**: the action is reading the file-local `Sequencer` (or `Roles`) reference instead of `_G.GlobalSequencer` (or `_G.GlobalRoles`). The file-local was a fresh `include` table and doesn't have the runtime state.
+**Cause**: the action is reading a file-local `Sequencer` (or `Roles`) that came from plain `include`. That is a fresh table and doesn't have the runtime state.
 
-**Diagnostic**: the action's code. Find the line that reads `Sequencer.X` or `Roles.X`. Replace with `_G.GlobalSequencer.X` or `_G.GlobalRoles.X`.
+**Diagnostic**: the action's code. Find the line that reads `Sequencer.X` or `Roles.X`. If the file loads its modules with `include` rather than `include_once`, that is the bug.
 
-**Fix**: route through the `_G` global. This is the documented workaround (chapter 09). When adding new code that needs cross-module state, ALWAYS use the `_G` global, not the file-local include.
+**Fix**: load the module with `include_once` (chapter 09). When adding new code that needs cross-module state, ALWAYS use `include_once`, never plain `include`.
 
 `★ Insight ─────────────────────────────────────`
 **Most "weird state" bugs in this script have been one of these six.** Memorizing them — what they look like, how to diagnose, how to fix — will save you a lot of debugging time. They're listed in roughly the order of how often they came up during development.
@@ -202,7 +202,7 @@ When something misbehaves, ask these questions in order:
 2. **Did the SC engine load successfully?** Look for "Engine_Lied alloc complete." in sclang. If not: check for SUPERCOLLIDER FAIL.
 3. **Are the param values what you expect?** In matron REPL: `print(params:get('cell_1_2_seq_mode'))`. Match against what you expect.
 4. **Are the per-cell coroutines alive?** `print(_G.GlobalSequencer.Clock_Ids[1][2])` should return a small integer. If nil, the cell's loop wasn't started.
-5. **Is the cell role what you expect?** `print(_G.GlobalRoles.cell_role[1])` — should be a role string from the ENUM.
+5. **Is the cell role what you expect?** `print(params:string('cell_1_2_role'))` — should be a role name from the ENUM.
 6. **Is the SC voice allocated?** In sclang: `Crone.engine.kernel.triSinInstances.keys.postln;` — should include the cells you've toggled.
 7. **Is the buffer cache populated?** For sampler issues: `Crone.engine.kernel.bufferCache.keysValuesDo({|p,b| (p ++ " refs=" ++ Crone.engine.kernel.bufferRefCounts[p]).postln; });` — should show your loaded files with refcount > 0.
 
@@ -251,7 +251,7 @@ If those are solid, you have everything needed to maintain and extend schicksals
 
 ## Closing
 
-You've built the entire script — from `Lied.sc`'s real-time-pool-sensitive delay line to `voice_params.lua`'s dynamic-visibility param tree, with everything in between. You've internalized the three-tier architecture, the OSC barrier, the bus + group execution order, the pending-params + lazy-alloc patterns, the cross-include identity workaround, the absolute-vs-relative clock sync distinction, the option-type musical-fraction Timing system, the PSET sidecar, and the rest.
+You've built the entire script — from `Lied.sc`'s real-time-pool-sensitive delay line to `voice_params.lua`'s dynamic-visibility param tree, with everything in between. You've internalized the three-tier architecture, the OSC barrier, the bus + group execution order, the pending-params + lazy-alloc patterns, `include_once`, the absolute-vs-relative clock sync distinction, the option-type musical-fraction Timing system, the PSET sidecar, and the rest.
 
 Where to go from here:
 

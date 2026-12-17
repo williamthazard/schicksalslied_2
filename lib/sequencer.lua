@@ -10,7 +10,7 @@
 --     Momentary[x][y] for LED feedback during press.
 
 local Sequins = require 'sequins'
-local Timing  = include 'lib/timing'
+local Timing  = include_once 'lib/timing'
 local Sequencer = {}
 
 -- ========================================================================
@@ -412,7 +412,8 @@ end
 
 -- Compute a value for cell [x][y]'s value_kind ('position'|'duration'|'rate').
 -- Returns nil for 'lied' mode (caller derives from sequins directly).
-function Sequencer.get_value(x, y, value_kind)
+-- With `hold`, 'user sequence' mode returns the current step without moving on.
+function Sequencer.get_value(x, y, value_kind, hold)
     local prefix = 'cell_' .. x .. '_' .. y .. '_' .. value_kind .. '_'
     local mode_param_id = prefix .. 'mode'
 
@@ -440,7 +441,7 @@ function Sequencer.get_value(x, y, value_kind)
     elseif mode_idx == 2 then
         local raw = params:get(prefix .. 'fixed_value')
         return rate_mode and Timing.rate_value(raw) or raw
-    elseif mode_idx == 3 then return Sequencer._user_value_step(x, y, value_kind)
+    elseif mode_idx == 3 then return Sequencer._user_value_step(x, y, value_kind, hold)
     elseif mode_idx == 4 then
         if rate_mode then
             local lo_idx = params:get(prefix .. 'random_min') or 1
@@ -456,7 +457,7 @@ function Sequencer.get_value(x, y, value_kind)
 end
 
 Sequencer._user_value_cursors = {}
-function Sequencer._user_value_step(x, y, value_kind)
+function Sequencer._user_value_step(x, y, value_kind, hold)
     if Sequencer._user_value_cursors[x] == nil then
         Sequencer._user_value_cursors[x] = {}
     end
@@ -465,20 +466,27 @@ function Sequencer._user_value_step(x, y, value_kind)
     end
     local prefix = 'cell_' .. x .. '_' .. y .. '_' .. value_kind .. '_'
     local num_steps = params:get(prefix .. 'num_steps') or 4
-    local cursor = (Sequencer._user_value_cursors[x][y][value_kind] or 0)
-        % num_steps + 1
-    Sequencer._user_value_cursors[x][y][value_kind] = cursor
+    local cursor = Sequencer._user_value_cursors[x][y][value_kind] or 0
+    if hold then
+        cursor = util.clamp(cursor, 1, num_steps)
+    else
+        cursor = cursor % num_steps + 1
+        Sequencer._user_value_cursors[x][y][value_kind] = cursor
+    end
     local raw = params:get(prefix .. 'step_' .. cursor .. '_value')
     if value_kind == 'rate' then return Timing.rate_value(raw) end
     return raw
 end
 
--- Reset every cell's Seq_Mode to its naherinlied-derived default.
+-- Set every cell's seq_mode param back to 1 (lied), its default.
 -- Called from the global "reset all seq modes" params trigger.
 function Sequencer.reset_all_seq_modes_to_default()
-    Sequencer._init_seq_modes()  -- repopulates Seq_Mode using default_seq_mode_for
-    -- Then push values back to the params menu (Sub-plan C adds per-cell
-    -- params; this no-ops until those exist).
+    for y = 2, 8, 2 do
+        local max_x = (y == 8) and 12 or 16
+        for x = 1, max_x do
+            params:set(string.format('cell_%d_%d_seq_mode', x, y), 1)
+        end
+    end
     print('Sequencer: all seq modes reset to default')
 end
 
