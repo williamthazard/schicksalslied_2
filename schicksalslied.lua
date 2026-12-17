@@ -20,13 +20,24 @@
 
 engine.name = 'Lied'
 
-local Sequencer  = include 'lib/sequencer'
-local Roles      = include 'lib/cell_roles'
+-- norns' include runs the file again on every call, so each caller would get its
+-- own copy of a module, with its own state (MIDI device, active notes, ...).
+-- include_once loads a module once and shares it between all files.
+local modules = {}
+function include_once(file)
+    if modules[file] == nil then modules[file] = include(file) end
+    return modules[file]
+end
+
+local Sequencer  = include_once 'lib/sequencer'
+local Roles      = include_once 'lib/cell_roles'
 local MusicUtil  = require 'musicutil'
-local Midi       = include 'lib/midi_role'
-local Grain      = include 'lib/grid_grain_params'
-local MidiInput  = include 'lib/midi_input'
-local MidiFeedback = include 'lib/midi_feedback'
+local Midi       = include_once 'lib/midi_role'
+local Grain      = include_once 'lib/grid_grain_params'
+local VoiceParams = include_once 'lib/voice_params'
+local Timing     = include_once 'lib/timing'
+local MidiInput  = include_once 'lib/midi_input'
+local MidiFeedback = include_once 'lib/midi_feedback'
 
 -- ========================================================================
 -- MIC MONITOR (row 8 col 16 = shortcut to the norns LEVELS monitor)
@@ -147,12 +158,22 @@ end
 -- ========================================================================
 local function load_text_file(path)
     if path == nil or path == '' or path == '-' then return end
-    io.input(path)
-    for line in io.lines() do
-        if #line > 0 then
-            Sequencer.add_history(line)
+    -- A PSET can name a file that has been moved or deleted since. An error
+    -- here would stop the PSET load halfway.
+    local file = io.open(path)
+    if file == nil then
+        print('text file not found: ' .. path)
+        return
+    end
+    local at_newest = history_index == #history
+    for line in file:lines() do
+        local text = line:gsub('\r$', '')  -- Windows line endings
+        if #text > 0 then
+            Sequencer.add_history(text)
         end
     end
+    file:close()
+    if at_newest then history_index = #history end
     grid_dirty = true
     redraw()
 end
@@ -360,7 +381,7 @@ function redraw()
     screen.text("> " .. displayed_string)
 
     -- History items above (up to 4-5 lines, scrolling up).
-    -- i == 1 is the line at history_index (selected by E1): draw brighter.
+    -- i == 1 is the line just before the one in the input box: draw brighter.
     for i = 1, 5 do
         if not (history_index - i >= 0) then break end
         screen.level(i == 1 and 15 or 4)
@@ -393,7 +414,14 @@ local function panic()
     end
     -- Free SC voice instances (will be re-allocated lazily when user re-toggles cells)
     Roles.free_all()
-    -- Clear w/tape looper running flags
+    -- Freeing a voice also drops its settings in SC. Send them again; SC keeps
+    -- them until the voice is allocated.
+    for x = 1, 16 do VoiceParams.reapply_row2_cell(x) end
+    -- Stop w/tape loopers mid-pass, and the loop they would have ended
+    for _, clock_id in pairs(Roles.looper_running) do
+        clock.cancel(clock_id)
+        crow.ii.wtape.loop_active(0)
+    end
     Roles.looper_running = {}
     -- Silence the persistent granular delay chain + mute hardware monitor
     engine.set_mic_amp(0)
@@ -403,6 +431,12 @@ local function panic()
     -- Fully free the granular chain (frees ~50-70% baseline CPU; user must
     -- re-toggle row 8 col 14/15 to bring it back)
     engine.free_granular()
+    -- That drops the feedback patch's settings too: send them again for the
+    -- next time the chain is allocated
+    for _, id in ipairs({ 'feedback_amp', 'feedback_balance', 'feedback_hpf',
+                          'noise_inject_level', 'sine_inject_level', 'sine_inject_freq' }) do
+        params:lookup_param(id):bang()
+    end
     -- Hard-stop in-flight sampler and one-shot playback
     engine.silence_all_samplers()
     engine.silence_all_oneshots()
@@ -432,10 +466,12 @@ function key(n, z)
     -- behavior is preserved; short-press K1 does nothing in this script.
 
     if n == 2 then
-        -- K2: append the currently-selected history line to displayed_string.
-        -- Mirrors the row-1 grid press semantics. history_index is updated by E1.
-        if #history > 0 and history_index >= 1 and history_index <= #history then
-            my_string = displayed_string .. history[history_index]
+        -- K2: append the selected history line to displayed_string: the one E1
+        -- put in the input box, or the newest when E1 is past the end.
+        -- Mirrors the row-1 grid press semantics.
+        local line = not new_line and history[history_index + 1] or history[#history]
+        if line then
+            my_string = displayed_string .. line
             displayed_string = my_string
             grid_dirty = true
         end
@@ -445,7 +481,7 @@ function key(n, z)
         -- clear displayed_string. Same as keyboard ENTER (spec §7 text input flow).
         if #displayed_string > 0 then
             my_string = displayed_string
-            table.insert(history, displayed_string)
+            Sequencer.add_history(displayed_string)
             displayed_string = ""
             history_index = #history
             new_line = true
@@ -491,17 +527,8 @@ end
 -- ========================================================================
 -- Triggered by the global_randomize param. Iterates every cell + sampler +
 -- one-shot + granular param and randomizes within reasonable bounds.
--- The per-family randomize functions are defined in lib/voice_params (added
--- in Sub-plan C Task 5.1). Until that module exists, this function calls
--- functions that don't yet exist — calling global_randomize will fail at
--- runtime until those tasks complete. (Wiring the param now keeps the menu
--- structure stable; the action callback gracefully fails until then.)
+-- The per-family randomize functions are defined in lib/voice_params.
 local function global_randomize()
-    local ok, VoiceParams = pcall(require, 'lib/voice_params')
-    if not ok then
-        print('global_randomize: lib/voice_params not yet present, skipping')
-        return
-    end
     for x = 1, 16 do VoiceParams.randomize_row2_cell(x) end
     for slot = 1, 16 do VoiceParams.randomize_sampler(slot) end
     for slot = 1, 12 do VoiceParams.randomize_oneshot(slot) end
@@ -707,7 +734,7 @@ local function add_params()
     params:add{
         type = 'number',
         id = 'midi_default_channel',
-        name = 'midi default channel',
+        name = 'midi default channel',  -- for cells whose channel is 'default'
         min = 1, max = 16, default = 1,
     }
     -- Global note-off delay (in seconds) for every MIDI cell. Awake uses
@@ -1028,7 +1055,6 @@ local function add_params()
     -- ────────────────────────────────────────────────────────────────────
     params:add_group('row_2_cells', 'synths', 16 * 49 + 5)
     do
-        local VoiceParams = include 'lib/voice_params'
         for x = 1, 16 do
             params:add_separator('row_2_cell_' .. x .. '_separator', 'cell ' .. x)
             VoiceParams.add_row2_cell_block(x)
@@ -1092,7 +1118,6 @@ local function add_params()
     -- ────────────────────────────────────────────────────────────────────
     params:add_group('samplers', 'looping samplers', 16 * 89 + 4)
     do
-        local VoiceParams = include 'lib/voice_params'
         for slot = 1, 16 do
             local trigger_col, trigger_row, rate_col, rate_row
             if slot <= 8 then
@@ -1163,7 +1188,7 @@ local function add_params()
                 for y = 4, 6, 2 do
                     for x = 1, 15, 2 do
                         params:set(string.format('cell_%d_%d_position_fixed_value', x, y),
-                            math.random())
+                            math.random() * 0.9)  -- the param's range is 0..0.9
                     end
                 end
             end,
@@ -1186,7 +1211,6 @@ local function add_params()
             id = 'randomize_all_sampler_rates',
             name = 'randomize all looping sampler rates',
             action = function()
-                local Timing = include 'lib/timing'
                 for y = 4, 6, 2 do
                     for x = 2, 16, 2 do
                         params:set(string.format('cell_%d_%d_rate_fixed_value', x, y),
@@ -1209,7 +1233,6 @@ local function add_params()
     -- ────────────────────────────────────────────────────────────────────
     params:add_group('one_shot_samplers', 'one-shot samplers', 12 * 59 + 2)
     do
-        local VoiceParams = include 'lib/voice_params'
         for slot = 1, 12 do
             params:add_separator('oneshot_' .. slot .. '_separator', 'one-shot ' .. slot)
             VoiceParams.add_oneshot_source_param(slot)                        -- 1
@@ -1256,7 +1279,6 @@ local function add_params()
             id = 'randomize_all_oneshot_rates',
             name = 'randomize all one-shot rates',
             action = function()
-                local Timing = include 'lib/timing'
                 for x = 1, 12 do
                     params:set(string.format('cell_%d_8_rate_fixed_value', x),
                         math.random(#Timing.RATE_OPTIONS))
@@ -1270,7 +1292,7 @@ local function add_params()
     -- doesn't freeze when scrolling through 4000+ entries in a single group.
     -- ────────────────────────────────────────────────────────────────────
     do
-        local LiedLfos = include 'lib/lied_lfos'
+        local LiedLfos = include_once 'lib/lied_lfos'
         LiedLfos.add_row_2_lfos_group()
         LiedLfos.add_sampler_lfos_group()
         LiedLfos.add_oneshot_lfos_group()
@@ -1288,18 +1310,9 @@ function init()
     Roles.Sequencer = Sequencer
     Sequencer.dispatch_fn = function(x, y) Roles.dispatch(x, y) end
 
-    -- Norns's `include` doesn't cache across calls — each `include 'lib/X'`
-    -- returns a fresh table. So Roles.Sequencer set above is only visible in
-    -- THIS file's local Roles. Expose Sequencer globally so other sub-modules
-    -- (voice_params.lua, grid_grain_params.lua, etc.) can access it without
-    -- the cross-include identity problem.
+    -- voice_params.lua and grid_grain_params.lua reach the sequencer through
+    -- this global.
     _G.GlobalSequencer = Sequencer
-    -- Same cross-include identity workaround for Roles: voice_params.lua and
-    -- other helpers each `include 'lib/cell_roles'` and get a fresh Roles
-    -- table, so writes to Roles.cell_role from those modules wouldn't reach
-    -- the dispatcher (which uses schicksalslied's Roles). Expose the canonical
-    -- Roles instance globally.
-    _G.GlobalRoles = Roles
 
     -- Make Sequencer.history alias schicksalslied's local `history` table so
     -- the cell string params (built in voice_params, consumed in sequencer)
@@ -1307,10 +1320,7 @@ function init()
     -- params-side hooks via bind_sequencer BEFORE add_params so closures in
     -- add_cell_string_block resolve correctly.
     Sequencer.history = history
-    do
-        local VoiceParams = include 'lib/voice_params'
-        VoiceParams.bind_sequencer(Sequencer)
-    end
+    VoiceParams.bind_sequencer(Sequencer)
 
     add_params()
 
@@ -1357,7 +1367,6 @@ function init()
         -- Refresh unconditionally: legacy PSETs (no sidecar) may have set
         -- cell_X_Y_string option indices that point into a now-empty option
         -- list — refresh snaps them back to (none) to match actual cell state.
-        local VoiceParams = include 'lib/voice_params'
         VoiceParams.refresh_all_cell_string_params()
         grid_dirty = true
         -- Send every MIDI-mapped value again so controllers match the PSET.
@@ -1385,7 +1394,8 @@ function init()
             if prior then prior(bpm) end  -- update the actual clock first
             engine.set_beat_sec(clock.get_beat_sec())
             if params.lookup['delay_sync'] ~= nil and params:get('delay_sync') ~= 1 then
-                params:set('delay_sync', params:get('delay_sync'))
+                -- bang, not set: setting the same value again does nothing
+                params:lookup_param('delay_sync'):bang()
             end
         end)
     end
@@ -1411,11 +1421,8 @@ function init()
     end
 
     -- Refresh one-shot source and accent visibility
-    do
-        local VoiceParams = include 'lib/voice_params'
-        for slot = 1, 12 do
-            VoiceParams._update_oneshot_visibility(slot)
-        end
+    for slot = 1, 12 do
+        VoiceParams._update_oneshot_visibility(slot)
     end
 
     -- Refresh seq_mode visibility for all sequencer-enabled cells.
@@ -1495,6 +1502,7 @@ end
 function cleanup()
     MidiFeedback.cleanup()
     Sequencer.stop_all_clocks()
+    Midi.all_notes_off()
     Roles.free_all()
     -- Hand monitor_level its own action back. The level itself stays where
     -- the user left it: col 16 is just a shortcut to the LEVELS setting.

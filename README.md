@@ -41,7 +41,7 @@ rows 2/4/6/8 are toggles — press to start/stop. rows 3/5/7 are momentary — p
 
 ```
 K1: (preserves system back/menu)   E1: scroll history
-K2: append history line             E2: global amp
+K2: append selected line            E2: global amp
 K3: ENTER (stage + add to history)  E3: BPM
 ```
 
@@ -65,7 +65,7 @@ all 16 cells default to Sine. each cell also has a **hz offset** (±100 Hz, appl
 
 load files via PARAMETERS → looping samplers → sampler N → file (10-minute max per file; a longer file is rejected and the slot goes silent, with a warning in maiden). identical files loaded into multiple slots share one buffer. mono files play centered in both speakers; stereo files keep their stereo image (one-shots and looping samplers alike).
 
-sampler **trigger cells** (odd cols on rows 4/6) emit start + end positions per fire. **rate cells** (even cols, paired with the trigger to their left) set playback rate independently — negative for reverse, 0 for freeze.
+sampler **trigger cells** (odd cols on rows 4/6) emit start + end positions per fire. **rate cells** (even cols, paired with the trigger to their left) set playback rate independently — negative for reverse, 0 for freeze. in `seq` mode the rate cell alone moves through the rate steps; the trigger cell plays the current one.
 
 one-shots (row 8 cols 1–12) can load either an **individual file** or a **folder of samples** (e.g. a kit of drum hits). `source` is the first setting of each one-shot slot; set it to `file` or `folder`:
 - **folder**: pick any file inside the folder you want and the whole folder loads (sorted by name; up to 128 files / 10 minutes of audio in total — extras are skipped). picking another file in the same folder doesn't reload it; to pick up files you added, switch `source` to `file` and back.

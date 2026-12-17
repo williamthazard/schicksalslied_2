@@ -1,10 +1,10 @@
 -- lib/voice_params.lua — helpers for building per-voice / per-cell param blocks
 -- Spec §5 (samplers + one-shots), §9 (row-2 voices)
 
-local Roles  = include 'lib/cell_roles'
-local Midi   = include 'lib/midi_role'
-local Grain  = include 'lib/grid_grain_params'
-local Timing = include 'lib/timing'
+local Roles  = include_once 'lib/cell_roles'
+local Midi   = include_once 'lib/midi_role'
+local Grain  = include_once 'lib/grid_grain_params'
+local Timing = include_once 'lib/timing'
 
 local VoiceParams = {}
 
@@ -94,8 +94,7 @@ function VoiceParams.add_sampler_block(slot)
                 trigger_row = 6
             end
             local cell_id = string.format("%d_%d", trigger_col, trigger_row)
-            local R = _G.GlobalRoles or Roles
-            R.polyphony[cell_id] = v
+            Roles.polyphony[cell_id] = v
         end,
     }
     params:add{
@@ -203,8 +202,7 @@ function VoiceParams.add_oneshot_block(slot)
         min = 1, max = 8, default = 1,
         action = function(v)
             local cell_id = string.format("%d_%d", slot, 8)
-            local R = _G.GlobalRoles or Roles
-            R.polyphony[cell_id] = v
+            Roles.polyphony[cell_id] = v
         end,
     }
     params:add{
@@ -336,8 +334,7 @@ end
 -- ── One-shot loading ──
 -- Each slot has a file param and a folder param; 'source' picks which one
 -- reaches the engine (the other keeps its value for switching back).
--- Roles.oneshot_sources[slot] records what SC holds, on the canonical Roles
--- table the dispatcher reads.
+-- Roles.oneshot_sources[slot] records what SC holds; the dispatcher reads it.
 
 -- Load whichever of the slot's file / folder params 'source' selects.
 -- The file side bangs the file param: its action (schicksalslied.lua)
@@ -357,19 +354,17 @@ end
 -- Returns false if it's already what the slot holds, so repeat bangs
 -- (params:bang, PSET recall, source switches) don't reload it.
 function VoiceParams.claim_oneshot_source(slot, kind, key, count)
-    local R = _G.GlobalRoles or Roles
-    local cur = R.oneshot_sources[slot]
+    local cur = Roles.oneshot_sources[slot]
     if cur and cur.kind == kind and cur.key == key then return false end
-    R.oneshot_sources[slot] = { kind = kind, key = key, count = count }
+    Roles.oneshot_sources[slot] = { kind = kind, key = key, count = count }
     return true
 end
 
 function VoiceParams.clear_oneshot(slot)
-    local R = _G.GlobalRoles or Roles
     -- Every load claims the slot first, so no claim means SC holds nothing
     -- (and has nothing in flight): skip the redundant clear at boot/bang.
-    if R.oneshot_sources[slot] == nil then return end
-    R.oneshot_sources[slot] = nil
+    if Roles.oneshot_sources[slot] == nil then return end
+    Roles.oneshot_sources[slot] = nil
     engine.oneshot_clear(slot)
 end
 
@@ -390,8 +385,7 @@ function VoiceParams.load_oneshot_folder(slot, dir)
         VoiceParams.clear_oneshot(slot)
         return
     end
-    local R = _G.GlobalRoles or Roles
-    local cur = R.oneshot_sources[slot]
+    local cur = Roles.oneshot_sources[slot]
     -- E3 on the folder param steps through files in the same folder; each
     -- step fires the action, but the folder is already loaded.
     if cur and cur.kind == 'folder' and cur.key == dir then return end
@@ -514,13 +508,9 @@ function VoiceParams.add_row2_cell_block(x)
         default = VoiceParams._default_role_index(x),
         action = function(role_idx)
             local role = ROLE_NAMES[role_idx]
-            -- Use the canonical Roles instance (the one the dispatcher reads).
-            -- voice_params.lua's local `Roles` is a different table per include;
-            -- writes here wouldn't reach the dispatcher otherwise.
-            local R = _G.GlobalRoles or Roles
-            local prev_role = R.cell_role[x]
-            R.cell_role[x] = role
-            local prev_alloc = R.allocated[cell_id]
+            local prev_role = Roles.cell_role[x]
+            Roles.cell_role[x] = role
+            local prev_alloc = Roles.allocated[cell_id]
             if prev_alloc and prev_alloc ~= role then
                 if prev_alloc == 'TriSin' then
                     engine.trisin_free(cell_id)
@@ -529,7 +519,7 @@ function VoiceParams.add_row2_cell_block(x)
                 elseif prev_alloc == 'Sine' then
                     engine.sine_free(cell_id)
                 end
-                R.allocated[cell_id] = nil
+                Roles.allocated[cell_id] = nil
             end
             VoiceParams._update_row2_visibility(x, role)
             -- The new role's SC voice starts at SynthDef defaults; push this
@@ -595,8 +585,7 @@ function VoiceParams.add_row2_cell_block(x)
         name = 'cell ' .. x .. ' polyphony',
         min = 1, max = 8, default = 4,
         action = function(v)
-            local R = _G.GlobalRoles or Roles
-            R.polyphony[cell_id] = v
+            Roles.polyphony[cell_id] = v
         end,
     }
     params:add{
@@ -783,7 +772,10 @@ function VoiceParams.add_row2_cell_block(x)
         type = 'number',
         id = 'cell_' .. x .. '_2_midi_channel',
         name = 'cell ' .. x .. ' midi channel',
-        min = 1, max = 16, default = 1,
+        min = 0, max = 16, default = 0,  -- 0 = 'midi default channel'
+        formatter = function(p)
+            return p:get() == 0 and 'default' or tostring(p:get())
+        end,
         action = function(_)
             Midi.on_channel_change(x, 2)
         end,
@@ -998,10 +990,7 @@ end
 -- User-decision: all cells default to lied (option index 1) regardless of cell.
 -- This loses the naherinlied-specific per-column starting rates but gives a
 -- consistent byte-driven starting behavior across the grid. User can change
--- individual cells via PARAMETERS, or trigger 'reset_all_seq_modes' to fire
--- Sequencer.reset_all_seq_modes_to_default (which reads default_seq_mode_for
--- in sequencer.lua — that's the in-memory fallback, no longer reachable via
--- params:bang since all cells start at index 1).
+-- individual cells via PARAMETERS; 'reset all seq modes' sets them all back.
 function VoiceParams._default_seq_mode_index(x, y)
     return 1  -- lied
 end
@@ -1183,13 +1172,7 @@ end
 
 -- Bind the sequencer module and install reaction hooks so the cell string
 -- params stay in sync with Sequencer.history (option labels) and with
--- per-cell assignments (param value + custom label). NOTE: this function
--- only installs the hooks on the Sequencer module — Sequencer is a single
--- shared instance (exposed as _G.GlobalSequencer), so the hooks fire
--- regardless of which include of voice_params installed them. The refresh
--- functions, however, look up _G.GlobalSequencer at call time rather than
--- capturing a per-include Sequencer ref, because each `include` returns a
--- fresh table with its own locals.
+-- per-cell assignments (param value + custom label).
 function VoiceParams.bind_sequencer(seq)
     seq.on_history_changed_fn = function()
         VoiceParams.refresh_all_cell_string_params()

@@ -2,8 +2,8 @@
 -- Owns: role enum, dispatch table, lazy alloc of SC voice instances per cell
 
 local MusicUtil = require 'musicutil'
-local Looper = include 'lib/wtape_looper'
-local Midi = include 'lib/midi_role'
+local Looper = include_once 'lib/wtape_looper'
+local Midi = include_once 'lib/midi_role'
 local Roles = {}
 
 -- ========================================================================
@@ -159,8 +159,9 @@ local function next_voice_key(cell_id, default_poly)
     return Roles.rr_counter[cell_id]
 end
 
--- Per-cell w/tape looper "is this cell's looper currently running?" flag.
--- Prevents stacking concurrent loopers from rapid retriggers of the same cell.
+-- Clock id of each cell's running w/tape looper pass (nil when none runs).
+-- Prevents stacking concurrent loopers from rapid retriggers of the same cell,
+-- and lets panic cancel a pass.
 Roles.looper_running = {}
 
 -- The 10 row-2 role dispatchers
@@ -254,10 +255,9 @@ Roles.dispatch_row_2 = {
     ['w/tape looper'] = function(x, y, seq)
         local cell_id = Roles.cell_id(x, y)
         if Roles.looper_running[cell_id] then return end  -- prevent re-entry
-        Roles.looper_running[cell_id] = true
-        clock.run(function()
+        Roles.looper_running[cell_id] = clock.run(function()
             Looper.run(seq)
-            Roles.looper_running[cell_id] = false
+            Roles.looper_running[cell_id] = nil
         end)
     end,
 
@@ -294,9 +294,10 @@ local function dispatch_sampler_trigger(x, y, seq)
         dur = dur_value
     end
     end_pos = util.clamp(start_pos + dur, 0.001, 1.0)
-    -- Rate: read from PAIRED rate-control cell's sequins or value_mode
-    -- For trigger cell at (x, y), the rate cell is at (x + 1, y)
-    local rate_value = Roles.Sequencer.get_value(x + 1, y, 'rate')
+    -- Rate: from the PAIRED rate cell's value_mode, at (x + 1, y). In 'seq'
+    -- mode this reads the rate cell's current step; only the rate cell moves
+    -- its step counter.
+    local rate_value = Roles.Sequencer.get_value(x + 1, y, 'rate', true)
     local rate
     if rate_value == nil then
         rate = 1  -- naherinlied's `(S-35)/(S-35)` is always 1

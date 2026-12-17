@@ -48,12 +48,13 @@ end
 -- seq is the cell's sequins-byte-reader function.
 function Midi.dispatch(x, y, seq)
     if Midi.device == nil then return end
-    -- include 'lib/cell_roles' lives inside the function (not at module top)
-    -- to avoid the circular: cell_roles → midi_role → cell_roles.
-    -- The include is cached after first call.
-    local Roles = include 'lib/cell_roles'
+    -- This lives inside the function (not at module top) to avoid the
+    -- circular: cell_roles → midi_role → cell_roles. By now cell_roles is
+    -- loaded, so this only looks it up.
+    local Roles = include_once 'lib/cell_roles'
     local cell_id = string.format("%d_%d", x, y)
-    local channel = params:get('cell_' .. x .. '_2_midi_channel') or 1
+    local channel = params:get('cell_' .. x .. '_2_midi_channel') or 0
+    if channel == 0 then channel = params:get('midi_default_channel') end
     local offset = params:get('cell_' .. x .. '_2_pitch_offset') or 0
     local note = Roles.quantize_note(seq() % 32 + 49 + offset)  -- MIDI 49..80, scale-snapped
     local vel = math.min(127, seq() % 32 + 49)  -- velocity range 49..80
