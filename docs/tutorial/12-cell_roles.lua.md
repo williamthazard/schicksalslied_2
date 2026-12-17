@@ -1,6 +1,6 @@
 # Chapter 12 — `lib/cell_roles.lua`
 
-The role registry + dispatch table + lazy SC voice allocation. **435 source lines.** (Line numbers in the `Lines N-M` notes below are approximate for the current revision.) By the end of this chapter the chain from clock fire → role lookup → engine OSC call → audio is complete on the Lua side. The script can play sound.
+The role registry + dispatch table + lazy SC voice allocation. **421 source lines.** (Line numbers in the `Lines N-M` notes below are approximate for the current revision.) By the end of this chapter the chain from clock fire → role lookup → engine OSC call → audio is complete on the Lua side. The script can play sound.
 
 Chapter 11 ended with the sequencer firing `dispatch_fn(x, y)` 64 times per beat (more if there are fast cells). This chapter builds the `dispatch_fn` that gets called: a role enum (12 voice roles you can assign to a row-2 cell), a per-cell dispatch table mapping each role string to its byte-to-musical-value handler, the lazy SC voice allocation pattern (`ensure_allocated`), round-robin polyphony tracking, and the dispatch flow for sampler trigger/rate cells and one-shot cells.
 
@@ -11,8 +11,8 @@ Chapter 11 ended with the sequencer firing `dispatch_fn(x, y)` 64 times per beat
 -- Owns: role enum, dispatch table, lazy alloc of SC voice instances per cell
 
 local MusicUtil = require 'musicutil'
-local Looper = include 'lib/wtape_looper'
-local Midi = include 'lib/midi_role'
+local Looper = include_once 'lib/wtape_looper'
+local Midi = include_once 'lib/midi_role'
 local Roles = {}
 ```
 
@@ -21,6 +21,8 @@ local Roles = {}
 - **`MusicUtil`** — Norns's music-theory library. Used for `note_num_to_freq` and the scale-snapping functions.
 - **`Looper`** — the w/tape looper choreography (`lib/wtape_looper.lua`). The `w/tape looper` role dispatcher delegates here.
 - **`Midi`** — the MIDI-out role (`lib/midi_role.lua`). The `MIDI` role dispatcher delegates here.
+
+Both project files are loaded with `include_once`, a global function defined at the top of `schicksalslied.lua` (it is not part of norns). It loads a file once per script load and hands every file that asks the same table, so this file, `schicksalslied.lua` and the others all share one `Midi` (with its MIDI device and active notes) instead of each running its own copy.
 
 The `Roles = {}` module table starts empty; subsequent code populates it.
 
@@ -91,7 +93,7 @@ function Roles.init()
 end
 ```
 
-**Lines 31-70**: the canonical role list, per-column defaults, and the per-cell role state.
+**Lines 35-69**: the canonical role list, per-column defaults, and the per-cell role state.
 
 `Roles.ENUM` is **the source of truth** for available roles. Order matters — the params menu uses these as option indices, and PSETs store the index. **Sine is first**, so every other role's index is one higher than it was before Sine existed: PSETs saved by 2.0 (which had no Sine) load their row-2 roles shifted by one. Adding a new role means: append to ENUM + add a matching entry in `dispatch_row_2`.
 
@@ -109,7 +111,7 @@ function Roles.cell_id(x, y)
 end
 ```
 
-**Lines 72-74**: format a cell coordinate as a string. Used as the key in SC voice instance dictionaries.
+**Lines 76-78**: format a cell coordinate as a string. Used as the key in SC voice instance dictionaries.
 
 ## Lazy SC voice allocation (`ensure_allocated`)
 
@@ -145,7 +147,7 @@ function Roles.ensure_allocated(x, y)
 end
 ```
 
-**Lines 89-116**: lazy SC voice allocation. Called at the top of every row-2 dispatcher.
+**Lines 93-125**: lazy SC voice allocation. Called at the top of every row-2 dispatcher.
 
 The function is **idempotent** — calling it for an already-allocated cell does nothing. The logic:
 
@@ -175,7 +177,7 @@ function Roles.free_all()
 end
 ```
 
-**Lines 119-128**: free every allocated SC voice. Called from `schicksalslied.lua:cleanup()`.
+**Lines 128-139**: free every allocated SC voice. Called from `schicksalslied.lua:cleanup()`.
 
 Iterate the allocated table, free each voice according to its role, then reset the table.
 
@@ -202,12 +204,12 @@ end
 Roles.looper_running = {}
 ```
 
-**Lines 138-153**: setup for the dispatch table.
+**Lines 149-165**: setup for the dispatch table.
 
 - **`Roles.Sequencer = nil`**: a forward-reference. Set by `schicksalslied.lua:init()` to the canonical Sequencer module. Used by dispatchers to read `Roles.Sequencer.Seq[x][y]` and `Roles.Sequencer.get_value(...)`.
 - **`Roles.rr_counter`** and **`Roles.polyphony`**: per-cell round-robin state. The dispatcher reads `rr_counter` to pick the next voice key; the user sets `polyphony` via params to control how many voice slots are cycled through.
 - **`next_voice_key(cell_id, default_poly)`**: increment the cell's counter (mod polyphony) and return. `Roles.polyphony[cell_id] or default_poly or 4` — three-level fallback in case the polyphony param hasn't been set.
-- **`Roles.looper_running`**: per-cell flag for w/tape looper re-entry guard.
+- **`Roles.looper_running`**: per-cell record of the running w/tape looper pass, for the re-entry guard. It holds the pass's clock id (nil when none runs), so panic can cancel a running pass.
 
 ## The 12 row-2 dispatchers
 
@@ -215,7 +217,7 @@ Roles.looper_running = {}
 Roles.dispatch_row_2 = {
 ```
 
-**Line 156**: open the dispatch table. The 12 role strings are keys; the functions are values.
+**Line 168**: open the dispatch table. The 12 role strings are keys; the functions are values.
 
 ### Sine
 
@@ -247,7 +249,7 @@ The default role. Identical to TriSin and Ringer apart from the engine command (
     end,
 ```
 
-**Lines 158-166**: the TriSin dispatcher. Walk:
+**Lines 170-178**: the TriSin dispatcher. Walk:
 
 1. **Ensure the SC voice exists** (lazy alloc).
 2. **Build the cell_id** string.
@@ -272,7 +274,7 @@ The default role. Identical to TriSin and Ringer apart from the engine command (
     end,
 ```
 
-**Lines 168-176**: identical to TriSin except for the engine command name. Same byte math, same quantization, same polyphony.
+**Lines 180-188**: identical to TriSin except for the engine command name. Same byte math, same quantization, same polyphony.
 
 ### Crow 1+2
 
@@ -288,7 +290,7 @@ The default role. Identical to TriSin and Ringer apart from the engine command (
     end,
 ```
 
-**Lines 178-187**: crow 1+2 consumes 4 bytes per fire.
+**Lines 200-209**: crow 1+2 consumes 4 bytes per fire.
 
 - **`seq() % 32 + 1`**: shifts byte 0-31 to 1-32. Different scale from TriSin (`+ 49`) because crow uses volts, not MIDI notes. The math produces a smaller range better suited to v/oct CV (1-32 covers ~2.67 octaves at 1 V/oct).
 - **`crow.output[1].volts = pitch_note / 12`** — divide by 12 because 1 V/oct = 12 semitones. So MIDI note 24 → 2 V (octave 1 above C0 = MIDI 12 = 1 V).
@@ -311,7 +313,7 @@ The default role. Identical to TriSin and Ringer apart from the engine command (
     end,
 ```
 
-**Lines 189-197**: identical to crow 1+2 but on outputs 3 and 4.
+**Lines 211-219**: identical to crow 1+2 but on outputs 3 and 4.
 
 `★ Insight ─────────────────────────────────────`
 **Two crow roles let you run two independent crow voices** off two separate cells. Cell A on `crow 1+2` drives outputs 1 (pitch CV) + 2 (gate+env). Cell B on `crow 3+4` drives outputs 3 + 4. Different texts → different sequences on each crow pair.
@@ -330,7 +332,7 @@ The default role. Identical to TriSin and Ringer apart from the engine command (
     end,
 ```
 
-**Lines 199-204**: Just Friends in synthesis mode. 2 bytes per fire.
+**Lines 221-226**: Just Friends in synthesis mode. 2 bytes per fire.
 
 - **`pitch_note / 12`** — v/oct pitch.
 - **`level = seq() % 5 + 1`** — amplitude 1-5. (JF's `play_note` takes a 1-5 level.)
@@ -346,7 +348,7 @@ The default role. Identical to TriSin and Ringer apart from the engine command (
     end,
 ```
 
-**Lines 206-210**: JF's RUN input via ii. 1 byte per fire.
+**Lines 228-232**: JF's RUN input via ii. 1 byte per fire.
 
 `crow.ii.jf.run(voltage)` is the virtual-voltage-to-RUN-jack command. The voltage modulates JF's RUN-input parameter (gestalt, oscillator pitch in synthesis mode, etc.).
 
@@ -360,7 +362,7 @@ The default role. Identical to TriSin and Ringer apart from the engine command (
     end,
 ```
 
-**Lines 212-216**: JF's quantize command. 1 byte per fire.
+**Lines 234-238**: JF's quantize command. 1 byte per fire.
 
 `crow.ii.jf.quantize(voltage)` sets JF's internal quantizer (geode mode) to snap to the given voltage's note class. Lets the user dynamically reshape JF's quantization grid in time with the cell's text.
 
@@ -375,7 +377,7 @@ The default role. Identical to TriSin and Ringer apart from the engine command (
     end,
 ```
 
-**Lines 218-223**: w/syn synthesizer. 2 bytes per fire (pitch + level). Same pattern as JF.
+**Lines 240-245**: w/syn synthesizer. 2 bytes per fire (pitch + level). Same pattern as JF.
 
 ### w/del
 
@@ -389,7 +391,7 @@ The default role. Identical to TriSin and Ringer apart from the engine command (
     end,
 ```
 
-**Lines 225-231**: w/del karplus-strong mode. 2 bytes per fire (pitch + pluck level).
+**Lines 247-253**: w/del karplus-strong mode. 2 bytes per fire (pitch + pluck level).
 
 - **`wdel.time(0)`** — zero the delay time. With time = 0, the delay's internal feedback loop becomes a karplus-strong string synthesizer.
 - **`wdel.freq(pitch_note / 12)`** — set the loop frequency (= the synthesized note's pitch).
@@ -401,19 +403,18 @@ The default role. Identical to TriSin and Ringer apart from the engine command (
     ['w/tape looper'] = function(x, y, seq)
         local cell_id = Roles.cell_id(x, y)
         if Roles.looper_running[cell_id] then return end
-        Roles.looper_running[cell_id] = true
-        clock.run(function()
+        Roles.looper_running[cell_id] = clock.run(function()
             Looper.run(seq)
-            Roles.looper_running[cell_id] = false
+            Roles.looper_running[cell_id] = nil
         end)
     end,
 ```
 
-**Lines 233-241**: w/tape looper with re-entry guard.
+**Lines 255-262**: w/tape looper with re-entry guard.
 
 1. **Re-entry guard**: if a looper coroutine is already running for this cell, do nothing. Without the guard, fast retriggers would stack overlapping coroutines, all fighting for w/tape ii bandwidth.
-2. **Set the flag** before spawning. Then spawn a coroutine via `clock.run`.
-3. **Inside the coroutine**: call `Looper.run(seq)` (the choreography in wtape_looper.lua). When it finishes, clear the flag.
+2. **Record the pass**: spawn a coroutine via `clock.run` and store the clock id it returns in `Roles.looper_running[cell_id]`.
+3. **Inside the coroutine**: call `Looper.run(seq)` (the choreography in wtape_looper.lua). When it finishes, set the entry back to nil. Because the entry is the clock id, panic can also `clock.cancel` every running pass.
 
 The looper's Looper.run consumes many bytes and takes many beats. The guard ensures only one looper per cell runs at a time.
 
@@ -426,7 +427,7 @@ The looper's Looper.run consumes many bytes and takes many beats. The guard ensu
 }
 ```
 
-**Lines 243-246**: simple delegation to `midi_role.dispatch`. The MIDI module handles its own state (active notes, channel routing, etc.).
+**Lines 264-266**: simple delegation to `midi_role.dispatch`. The MIDI module handles its own state (active notes, channel routing, etc.).
 
 ## Sampler trigger + rate dispatchers
 
@@ -437,7 +438,7 @@ local function sampler_slot_for(x, y)
 end
 ```
 
-**Lines 250-253**: compute the sampler slot for a (col, row) coordinate.
+**Lines 271-274**: compute the sampler slot for a (col, row) coordinate.
 
 - Row 4: base 0. Trigger cells are at odd cols 1, 3, 5, ..., 15 → slots 1-8.
 - Row 6: base 8. Trigger cells at odd cols → slots 9-16.
@@ -468,7 +469,7 @@ local function dispatch_sampler_trigger(x, y, seq)
         dur = dur_value
     end
     end_pos = util.clamp(start_pos + dur, 0.001, 1.0)
-    local rate_value = Roles.Sequencer.get_value(x + 1, y, 'rate')
+    local rate_value = Roles.Sequencer.get_value(x + 1, y, 'rate', true)
     local rate
     if rate_value == nil then
         rate = 1
@@ -479,13 +480,13 @@ local function dispatch_sampler_trigger(x, y, seq)
 end
 ```
 
-**Lines 255-284**: sampler trigger dispatch.
+**Lines 276-308**: sampler trigger dispatch.
 
 1. **Compute slot, cell_id, voice key**.
 2. **Read position value** from value_mode (defined in chapter 11). If nil (lied mode), derive from byte: `util.linlin(32, 126, 0, 0.9, seq())` maps a printable byte to a position in [0, 0.9].
 3. **Read duration value**. If nil, derive from byte: `util.linlin(32, 126, 0.001, 1.0, seq())` maps to [0.001, 1.0] of the file. Slices can now be as long as the whole file (an earlier build capped the duration at 0.1).
 4. **Compute end_pos** as start + duration, clamped to [0.001, 1.0] so the region never runs past the end of the buffer. Late start positions plus long durations therefore often just play to the end of the file.
-5. **Read rate** from the PAIRED rate cell (at `x + 1, y` — the rate cell is the even col to the right). If nil (lied mode), use 1 (the dispatch_sampler_rate at every tick will set the actual rate; this is just the trigger's rate hint).
+5. **Read rate** from the PAIRED rate cell (at `x + 1, y` — the rate cell is the even col to the right), passing `hold = true`. In user-sequence mode this reads the rate cell's *current* step without advancing it: only the rate cell's own firing moves its step counter, so the trigger plays the step the rate cell last set. If nil (lied mode), use 1 (the dispatch_sampler_rate at every tick will set the actual rate; this is just the trigger's rate hint).
 6. **Fire the engine command**.
 
 ```lua
@@ -502,7 +503,7 @@ local function dispatch_sampler_rate(x, y, seq)
 end
 ```
 
-**Lines 286-296**: sampler rate dispatch. Even-col cells in rows 4/6.
+**Lines 310-323**: sampler rate dispatch. Even-col cells in rows 4/6.
 
 - **`sampler_slot_for(x - 1, y)`** — the paired trigger cell is one col to the LEFT (odd col).
 - **Read rate from value_mode**. If nil, derive: `seq() / 36` produces ~0.89 to 3.5 for printable bytes — typical playback rate range.
@@ -571,7 +572,7 @@ local function dispatch_oneshot_trigger(x, y, seq)
 end
 ```
 
-**Lines 324-389**: one-shot trigger. More involved than the sampler dispatcher, because a slot can hold a whole folder and can accent individual hits.
+**Lines 334-390**: one-shot trigger. More involved than the sampler dispatcher, because a slot can hold a whole folder and can accent individual hits.
 
 - **`slot = x`**: one-shots are in row 8 cols 1-12, slot directly maps to col.
 - **What's loaded comes from `Roles.oneshot_sources[slot]`**, a table the loaders in `voice_params.lua` fill in (`{kind, key, count}`). The dispatcher reads **this**, not the `source` param, so its sample selection always matches what is actually loaded in SC: if the user flips `source` to `folder` but nothing has loaded yet, `count` is still 1 and the trigger plays buffer 0.
@@ -609,7 +610,7 @@ function Roles.dispatch(x, y)
 end
 ```
 
-**Lines 322-345**: the entry point. Called by `Sequencer.dispatch_fn(x, y)` on every fire.
+**Lines 397-419**: the entry point. Called by `Sequencer.dispatch_fn(x, y)` on every fire.
 
 1. **Get the Sequins** for this cell.
 2. **Wrap into `seq_fn = function() return seq() end`**: a callable that returns the next byte. Passing this to dispatchers makes the API cleaner — dispatchers don't need to know about the Sequins object.

@@ -117,7 +117,7 @@ schicksalslied/
 
 ### What lives where
 
-The split between `schicksalslied.lua` and `lib/*.lua` is informational, not architectural — Lua's `include` (a Norns idiom we'll discuss in chapter 06) glues them all together at load time. The top-level file is large (about 1,400 lines) because it owns the things that don't have a smaller, more focused home: the param tree definition, the grid input handler, the screen redraw routine, the MIDI device init, the PSET sidecar hook. Anything that's a coherent subsystem with a clear interface — sequencer state, role dispatch, voice param blocks, LFOs — lives in `lib/`.
+The split between `schicksalslied.lua` and `lib/*.lua` is informational, not architectural — Lua's `include` (a Norns idiom we'll discuss in chapter 09) glues them all together at load time. The top-level file is large (about 1,500 lines) because it owns the things that don't have a smaller, more focused home: the param tree definition, the grid input handler, the screen redraw routine, the MIDI device init, the PSET sidecar hook. Anything that's a coherent subsystem with a clear interface — sequencer state, role dispatch, voice param blocks, LFOs — lives in `lib/`.
 
 The `.sc` files split for a different reason: SuperCollider's class system. `Engine_Lied`, `Lied`, `Sine`, `TriSin`, `Ringer`, `Sampler`, and `OneShot` are each a class. (`Sine` has no chapter of its own: it is the simplest voice and follows the same structure as TriSin in chapter 05.) Each class needs its own file. The split here is dictated by SC's compiler, not by an architectural choice.
 

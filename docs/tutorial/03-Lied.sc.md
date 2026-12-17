@@ -1,6 +1,6 @@
 # Chapter 03 — `lib/Lied.sc`
 
-The SC kernel that owns all DSP for schicksalslied 2.0. **about 1,250 source lines** — the largest SC file in the project, and the most architecturally dense. (The `Lines N-M` annotations below were written against an earlier, shorter revision and are approximate; search for the quoted code in `lib/Lied.sc` rather than jumping to the line number.)
+The SC kernel that owns all DSP for schicksalslied 2.0. **about 1,250 source lines** — the largest SC file in the project, and the most architecturally dense.
 
 If you've worked through chapters 01-02 you have everything you need to start. We'll build this file top-to-bottom: class skeleton, then the four-bus + three-group audio architecture, then the master FX SynthDefs, then the granular chain (lazily allocated when first needed), then voice instance management for the five voice classes (Sine, TriSin, Ringer, Sampler, OneShot). By the end of the chapter your class compiles, instantiates, and routes audio cleanly — but it won't yet be reachable from Norns (that's the next chapter's job).
 
@@ -50,7 +50,7 @@ A header comment naming the file's purpose. The class declaration opens with `Li
     var <beat_sec;                  // updated via setBeatSec from Lua
 ```
 
-**Line 10**: the current "duration of one beat in seconds" — updated by `setBeatSec` whenever Lua's clock_tempo changes. Used by the granular chain for buffer sizing (delay buffer is N × beat_sec seconds long).
+**Line 10**: the current "duration of one beat in seconds" — updated by `setBeatSec` whenever Lua's clock_tempo changes. Used by the granular chain for buffer sizing (delay buffer is N × beat_sec seconds long), and handed on to the grain LFOs, which count their rates in beats.
 
 ```supercollider
     var <triSinInstances;           // Dictionary: cell_id (Symbol) → TriSin instance
@@ -81,7 +81,7 @@ A header comment naming the file's purpose. The class declaration opens with `Li
     var <pendingOneShotParams;
 ```
 
-**Lines 19-22**: pending params for voices not yet allocated. The pattern is also referenced in chapter 13 (voice_params.lua) — when the Lua side sets a param via `engine.trisin_set_param("1_2", \amp, 0.3)` before `engine.trisin_alloc("1_2")` has run, the value is cached here. At alloc time, the cached values are applied to the new voice instance.
+**Lines 22-26**: pending params for voices not yet allocated. The pattern is also referenced in chapter 13 (voice_params.lua) — when the Lua side sets a param via `engine.trisin_set_param("1_2", \amp, 0.3)` before `engine.trisin_alloc("1_2")` has run, the value is cached here. At alloc time, the cached values are applied to the new voice instance.
 
 ```supercollider
     // Granular delay state
@@ -91,7 +91,7 @@ A header comment naming the file's purpose. The class declaration opens with `Li
     var <grainSynths;
 ```
 
-**Lines 24-28**: the granular chain's state. `delayBuf` is the long heap-allocated audio buffer (512 beats worth). `micBus` is where mic input + voice granular sends meet. `ptrBus` carries the write-head position. The four groups (`micGrp`, `ptrGrp`, `recGrp`, `granGrp`) enforce execution order in the granular chain. `grainSynths` is an array of `grainCount` SC Synths (4 in this build) that read grains from the delay buffer.
+**Lines 28-32**: the granular chain's state. `delayBuf` is the long heap-allocated audio buffer (512 beats worth). `micBus` is where mic input + voice granular sends meet. `ptrBus` carries the write-head position. The four groups (`micGrp`, `ptrGrp`, `recGrp`, `granGrp`) enforce execution order in the granular chain. `grainSynths` is an array of `grainCount` SC Synths (4 in this build) that read grains from the delay buffer.
 
 ```supercollider
     var <grainPanLFOs, <grainCutoffLFOs, <grainResLFOs;
@@ -99,14 +99,14 @@ A header comment naming the file's purpose. The class declaration opens with `Li
     var <grainPanRates, <grainCutoffRates, <grainResRates;
 ```
 
-**Lines 29-31**: per-grain modulation state. The LFOs are SC `Ndef` proxies (we'll see them constructed in `ensureGranularChain`). The "rates" arrays hold the period of each grain's pan/cutoff/res LFO; the rates can be changed at runtime via `setGrainPanRate`, etc.
+**Lines 33-35**: per-grain modulation state. The LFOs are SC `Ndef` proxies (we'll see them constructed in `ensureGranularChain`). The "rates" arrays hold the period of each grain's pan/cutoff/res LFO; the rates can be changed at runtime via `setGrainPanRate`, etc.
 
 ```supercollider
     var <granularAllocated;
     var <grainDelayScale;  // multiplier for grain ptrSampleDelay (default 1.0)
 ```
 
-**Lines 32-33**: the flag tracking whether the granular chain is alive, plus a global multiplier on per-grain lookback distances. Scale of 1.0 produces the Carter's Delay character (8-64 sec lookback at 120 BPM); lower values tighten the texture.
+**Lines 36-37**: the flag tracking whether the granular chain is alive, plus a global multiplier on per-grain lookback distances. Scale of 1.0 produces the Carter's Delay character (8-64 sec lookback at 120 BPM); lower values tighten the texture.
 
 ```supercollider
     // Pending granular setter values — applied at end of ensureGranularChain's
@@ -117,10 +117,10 @@ A header comment naming the file's purpose. The class declaration opens with `Li
     var <pendingFbNoise, <pendingFbSineLevel, <pendingFbSineHz;
 ```
 
-**Lines 34-39**: pending granular setter values. Same pattern as pending voice params: setters called before the granular chain is allocated cache their values; the alloc flow applies them once the synths exist. The comment names a specific bug class (silent grains on first toggle) this pattern prevents.
+**Lines 46-51**: pending granular setter values. Same pattern as pending voice params: setters called before the granular chain is allocated cache their values; the alloc flow applies them once the synths exist. The comment names a specific bug class (silent grains on first toggle) this pattern prevents.
 
 `★ Insight ─────────────────────────────────────`
-**The instance-variable block is the API contract** — anyone reading `Lied.sc` should be able to skim lines 3-39 and understand the kernel's state shape. The variables-with-`<` form a discoverable surface: from sclang's REPL you can inspect any of these via `Crone.engine.kernel.<name>`. During development this is invaluable for diagnosing buffer/voice/group state.
+**The instance-variable block is the API contract** — anyone reading `Lied.sc` should be able to skim lines 3-51 and understand the kernel's state shape. The variables-with-`<` form a discoverable surface: from sclang's REPL you can inspect any of these via `Crone.engine.kernel.<name>`. During development this is invaluable for diagnosing buffer/voice/group state.
 
 **Why are there so many "pending" variables?** Because every Lua-side parameter has a corresponding pre-alloc safety net. Without these, the cumulative effect of "params:bang at init fires hundreds of actions, each calling engine.<setter>" would lose information for any voice/slot not yet allocated. The pending pattern preserves intent for later application.
 `─────────────────────────────────────────────────`
@@ -133,7 +133,7 @@ A header comment naming the file's purpose. The class declaration opens with `Li
     }
 ```
 
-**Lines 41-43**: standard SC class constructor. `*new` is the class method (note the `*`). Inside, `^super.new.init(server)` returns (via `^`) the result of `super.new` (Object's `new`, which allocates the instance) chained with `.init(server)` (our own initialization). This is the canonical SC constructor pattern.
+**Lines 53-55**: standard SC class constructor. `*new` is the class method (note the `*`). Inside, `^super.new.init(server)` returns (via `^`) the result of `super.new` (Object's `new`, which allocates the instance) chained with `.init(server)` (our own initialization). This is the canonical SC constructor pattern.
 
 ```supercollider
     init { arg inServer;
@@ -141,22 +141,26 @@ A header comment naming the file's purpose. The class declaration opens with `Li
         beat_sec = 0.5;             // default = 120 BPM
         triSinInstances  = Dictionary.new;
         ringerInstances  = Dictionary.new;
+        sineInstances    = Dictionary.new;
         samplerInstances = Dictionary.new;
         oneShotInstances = Dictionary.new;
         bufferCache      = Dictionary.new;
         bufferRefCounts  = Dictionary.new;
         samplerPaths     = Dictionary.new;
         oneShotPaths     = Dictionary.new;
+        oneShotLoadGen   = Dictionary.new;
+        samplerLoadGen   = Dictionary.new;
         pendingTriSinParams  = Dictionary.new;
         pendingRingerParams  = Dictionary.new;
+        pendingSineParams    = Dictionary.new;
         pendingSamplerParams = Dictionary.new;
         pendingOneShotParams = Dictionary.new;
         "Lied init: allocating buses + master FX...".postln;
 ```
 
-**Lines 45-60**: the start of `init`. `server = inServer ? Server.default` uses `?` (SC's nil-coalescing) to default to the global default server if no server arg is given. `beat_sec = 0.5` defaults to 120 BPM (= 0.5 sec/beat).
+**Lines 57-76**: the start of `init`. `server = inServer ? Server.default` uses `?` (SC's nil-coalescing) to default to the global default server if no server arg is given. `beat_sec = 0.5` defaults to 120 BPM (= 0.5 sec/beat).
 
-The 12 `= Dictionary.new` calls construct empty dictionaries for every state table. These are mutable; subsequent code populates them via `dict[key] = value` writes.
+The 16 `= Dictionary.new` calls construct empty dictionaries for every state table. These are mutable; subsequent code populates them via `dict[key] = value` writes.
 
 The `.postln` is the first of many debug prints throughout the kernel. They're intentionally chatty during init so you can see exactly which step succeeded in the matron log.
 
@@ -173,7 +177,7 @@ The `.postln` is the first of many debug prints throughout the kernel. They're i
         granularBus = Bus.audio(server, 2);  // route voices into granular chain
 ```
 
-**Lines 62-69**: allocate the four stereo audio buses on the server. The 2 in `Bus.audio(server, 2)` is the channel count.
+**Lines 78-85**: allocate the four stereo audio buses on the server. The 2 in `Bus.audio(server, 2)` is the channel count.
 
 The comments reference naherinlied (the sibling Seamstress port) — the bus structure is inherited from there. `~fb`, `c`, `b` were the variable names in naherinlied's `.scd` file; the renaming to `dryBus`/`reverbBus`/`delayBus` is more legible in class context.
 
@@ -182,7 +186,7 @@ The comments reference naherinlied (the sibling Seamstress port) — the bus str
             ++ " delayBus=" ++ delayBus.index ++ " granularBus=" ++ granularBus.index).postln;
 ```
 
-**Lines 70-71**: a diagnostic print showing the actual bus indices. Useful for debugging when something writes to the wrong bus — you can see the mapping in the matron log.
+**Lines 86-87**: a diagnostic print showing the actual bus indices. Useful for debugging when something writes to the wrong bus — you can see the mapping in the matron log.
 
 ```supercollider
         // --- Group hierarchy ---
@@ -193,7 +197,7 @@ The comments reference naherinlied (the sibling Seamstress port) — the bus str
         fxGroup    = Group.after(voiceGroup);
 ```
 
-**Lines 73-78**: create the voice and FX groups. `Group.new(server)` adds at the head of the default group. `Group.after(voiceGroup)` places `fxGroup` immediately after `voiceGroup` — so the server's execution order is `voiceGroup → fxGroup`. Voice synths (allocated later by individual voice classes) will populate `voiceGroup`; FX synths (allocated below) will populate `fxGroup`. (Note `outGroup` is created later after the FX synths are instantiated.)
+**Lines 89-94**: create the voice and FX groups. `Group.new(server)` adds at the head of the default group. `Group.after(voiceGroup)` places `fxGroup` immediately after `voiceGroup` — so the server's execution order is `voiceGroup → fxGroup`. Voice synths (allocated later by individual voice classes) will populate `voiceGroup`; FX synths (allocated below) will populate `fxGroup`. (Note `outGroup` is created later after the FX synths are instantiated.)
 
 ## Master FX: defining the SynthDefs
 
@@ -206,7 +210,7 @@ The comments reference naherinlied (the sibling Seamstress port) — the bus str
         // calls + server.sync works reliably across both CLI and IDE contexts.
 ```
 
-**Lines 80-85**: a note explaining why we use direct `.add` instead of `server.bind { ... }`. This is an empirical lesson from development: `server.bind` produces faster (bundled) SynthDef registration but has a race condition with the immediate `Synth.new` calls that follow. Direct `.add` + `server.sync` is slower but reliable. Worth knowing if you ever refactor this.
+**Lines 96-101**: a note explaining why we use direct `.add` instead of `server.bind { ... }`. This is an empirical lesson from development: `server.bind` produces faster (bundled) SynthDef registration but has a race condition with the immediate `Synth.new` calls that follow. Direct `.add` + `server.sync` is slower but reliable. Worth knowing if you ever refactor this.
 
 ### `\liedDelay`
 
@@ -231,7 +235,7 @@ The comments reference naherinlied (the sibling Seamstress port) — the bus str
         }).add;
 ```
 
-**Lines 87-104**: the delay synth. The comments explain two non-obvious choices:
+**Lines 103-120**: the delay synth. The comments explain two non-obvious choices:
 
 - **`decayTime` arg naming**: CombL's fourth arg is the time for the comb to decay 60 dB, but it could be confused with a feedback amplitude. Naming it `decayTime` matches SC's convention.
 - **`8.0` maxdelaytime**: chosen empirically after a 16-second value caused JackDriver alloc-fail (chapter 02 covers the real-time memory pool).
@@ -257,7 +261,7 @@ The synth: read stereo from `inBus`, comb-filter it, lag-smooth the amp, write t
         }).add;
 ```
 
-**Lines 106-113**: the reverb synth. Simpler than delay: read from `inBus`, apply `FreeVerb` (the Schroeder reverb UGen), lag-smooth the amp, write to dryOut.
+**Lines 122-129**: the reverb synth. Simpler than delay: read from `inBus`, apply `FreeVerb` (the Schroeder reverb UGen), lag-smooth the amp, write to dryOut.
 
 `FreeVerb.ar(sig, mix, room, damp)`:
 - `mix = 1.0` — fully wet (we want the reverb's tail, not the original signal — the original passes around the reverb via dryBus → outSynth).
@@ -275,7 +279,7 @@ The synth: read stereo from `inBus`, comb-filter it, lag-smooth the amp, write t
         }).add;
 ```
 
-**Lines 115-120**: the master output synth. The simplest possible — read dryBus, multiply by amp, write to physical out (bus 0). This is the very last stage in the audio path. All output level changes happen here.
+**Lines 131-136**: the master output synth. The simplest possible — read dryBus, multiply by amp, write to physical out (bus 0). This is the very last stage in the audio path. All output level changes happen here.
 
 ## The granular chain's SynthDefs (defined now, instantiated lazily)
 
@@ -296,7 +300,7 @@ The granular chain has seven SynthDefs. They're defined here so they're register
         }).add;
 ```
 
-**Lines 122-131**: the mic input synth. `SoundIn.ar(in)` reads from physical input (in = 0 → mic input). Scale by amp (defaulting to 0 — silent until user enables mic). Write to `out` (typically micBus).
+**Lines 138-147**: the mic input synth. `SoundIn.ar(in)` reads from physical input (in = 0 → mic input). Scale by amp (defaulting to 0 — silent until user enables mic). Write to `out` (typically micBus).
 
 The `amp.lag3(amp_slew)` uses `.lag3` (third-order lag, cubic) instead of `.lag` (first-order) — `.lag3` gives a smoother ramp, important for amp transitions that the user can hear.
 
@@ -313,7 +317,7 @@ The `amp.lag3(amp_slew)` uses `.lag3` (third-order lag, cubic) instead of `.lag`
         }).add;
 ```
 
-**Lines 141-146**: the write-head pointer. `Phasor.ar(trig, rate, start, end)` produces a continuously-advancing index from 0 to `BufFrames.kr(buf)`, wrapping. Writing this index to `ptrBus` makes it available to the recorder + grain synths.
+**Lines 150-155**: the write-head pointer. `Phasor.ar(trig, rate, start, end)` produces a continuously-advancing index from 0 to `BufFrames.kr(buf)`, wrapping. Writing this index to `ptrBus` makes it available to the recorder + grain synths.
 
 `BufRateScale.kr(buf) * rate` is the advancement rate: BufRateScale returns the sample-rate adjustment factor (so the pointer advances 1 sample per audio frame regardless of the buffer's stored sample rate); `rate` is a user-modifiable speed factor (typically 1, but could be set to slow down or speed up the write head).
 
@@ -333,7 +337,7 @@ The `amp.lag3(amp_slew)` uses `.lag3` (third-order lag, cubic) instead of `.lag`
         }).add;
 ```
 
-**Lines 148-155**: the recorder. Read the current pointer position, read the mic signal, mix in `preLevel` times the existing buffer content at the same position, write the result back to the buffer at the pointer.
+**Lines 157-167**: the recorder. Read the current pointer position, read the mic signal, mix in `preLevel` times the existing buffer content at the same position, write the result back to the buffer at the pointer.
 
 The `preLevel` parameter (defaulting to 0) controls feedback within the buffer. At 0, each write overwrites old content. At 1, each write sums new audio with old, producing accumulating layered material. It is exposed to the user as the **buffer preservation** param (`buffer_preservation` → `engine.set_rec_pre_level` → `setRecPreLevel`). The recirculated part is passed through `.softclip`, which bounds it below 1 in magnitude: without it, `preLevel = 1` would let the buffer grow without limit on every pass; with it, the old material saturates gently instead (and is effectively linear below about 0.5, so ordinary levels are untouched).
 
@@ -358,7 +362,7 @@ The `preLevel` parameter (defaulting to 0) controls feedback within the buffer. 
         }).add;
 ```
 
-**Lines 157-170**: the feedback patch. This is the wildest UGen graph in the script. It reads the main output (bus 0) via `InFeedback.ar` (which allows reading buses that are processed later in the same block — the regular `In.ar` requires the writer to come first; `InFeedback.ar` accepts one-block latency in exchange for backward-reading capability). Then:
+**Lines 169-182**: the feedback patch. This is the wildest UGen graph in the script. It reads the main output (bus 0) via `InFeedback.ar` (which allows reading buses that are processed later in the same block — the regular `In.ar` requires the writer to come first; `InFeedback.ar` accepts one-block latency in exchange for backward-reading capability). Then:
 
 1. **`Balance2.ar(L, R, balance)`** — balances the stereo input with adjustable L/R bias. `balance = 0` is centered; ±1 fully L or R. Its output is still **stereo**: two channels.
 2. **Add pink noise** scaled by `noiseLevel` — for sound-design exploration.
@@ -429,7 +433,7 @@ The end result: turn up the amp and the granular chain self-modulates with the s
         }).add;
 ```
 
-**Lines 185-232**: the grain reader, the heart of the granular chain. This deserves a careful walk:
+**Lines 184-232**: the grain reader, the heart of the granular chain. This deserves a careful walk:
 
 - **`env = EnvGen.kr(Env.asr(atk, 1, rel), gate, doneAction: 2)`** — an ASR envelope. The synth lives until the envelope hits 0 (gate goes low and release completes), then frees itself.
 - **`grainTrigger = CoinGate.ar(sync, Impulse.ar(dens)) + CoinGate.ar(1 - sync, Dust.ar(dens))`** — the grain trigger stream. `sync` (0-1, the **grain sync distribution** param) is a probability that decides, trigger by trigger, between `Impulse.ar(dens)` (regular, synchronized pulses) and `Dust.ar(dens)` (random Poisson-distributed pulses). `sync = 1` (default) is all Impulse, `0` is all Dust, in between is a mix of both. `dens` is kept equal to `1 / (grainDur × |rate|)`, set at allocation and again by `applyTapRates` whenever the rates change.
@@ -481,7 +485,7 @@ The 0.5 gain is the mono-mix normalization (so a stereo signal of (L=1, R=1) bec
         [TriSin, Ringer, Sine, Sampler, OneShot].do({ |voice| voice.addSynthDefs });
 ```
 
-**Lines 238-244**: each voice class keeps its SynthDef in a class method, `*addSynthDefs` (chapters 05-08), and `Lied.init` calls all five right here, just before the `server.sync` barrier below. Because `init` runs inside `CroneEngine`'s alloc Routine, the server is already booted and configured by Crone when these lines execute, and the `server.sync` that follows waits for all five definitions to land before any voice is instantiated.
+**Lines 244-250**: each voice class keeps its SynthDef in a class method, `*addSynthDefs` (chapters 05-08), and `Lied.init` calls all five right here, just before the `server.sync` barrier below. Because `init` runs inside `CroneEngine`'s alloc Routine, the server is already booted and configured by Crone when these lines execute, and the `server.sync` that follows waits for all five definitions to land before any voice is instantiated.
 
 `★ Insight ─────────────────────────────────────`
 **On norns, only Crone may boot the server.** Crone's own startup clears `SC_JACK_DEFAULT_INPUTS`/`OUTPUTS`, boots scsynth, and then connects it to JACK. A `StartUp.add { Server.default.waitForBoot { ... } }` hook inside a class library file runs at *every* sclang start, whatever script is loaded, and can fire before Crone's own hook, booting scsynth un-configured. The visible symptom is an intermittent `SUPERCOLLIDER FAIL` / `AUDIO ENGINE FAIL` after SYSTEM > RESTART (which restarts sclang but leaves JACK running). Moving the `.add` calls into `Lied.init` means this script never touches server boot, so a plain norns restart just works.
@@ -524,7 +528,7 @@ A note that retriggers a voice that is **still sounding** does not snap: `paused
         server.sync;
 ```
 
-**Line 246**: barrier. Wait for the server to finish registering all the SynthDefs above (master FX, granular chain and the five voice classes) before we try to instantiate them. (This used to be a `server.bind` block, but as the comment in section 5 explained, that had race conditions.)
+**Line 252**: barrier. Wait for the server to finish registering all the SynthDefs above (master FX, granular chain and the five voice classes) before we try to instantiate them. (This used to be a `server.bind` block, but as the comment in section 5 explained, that had race conditions.)
 
 ```supercollider
         // --- Instantiate master FX (persistent) ---
@@ -546,7 +550,7 @@ A note that retriggers a voice that is **still sounding** does not snap: `paused
             outGroup);
 ```
 
-**Lines 228-244**: the FX instantiation. This is the section that contains the order-dependent bug we hit (covered in chapter 02 and 03). The comment preserves the explanation: **instantiating reverb first then delay produces order: delay, reverb** because `\addToHead` (the default) pushes each new synth in front of the previous one.
+**Lines 254-270**: the FX instantiation. This is the section that contains the order-dependent bug we hit (covered in chapter 02 and 03). The comment preserves the explanation: **instantiating reverb first then delay produces order: delay, reverb** because `\addToHead` (the default) pushes each new synth in front of the previous one.
 
 `Synth.new(synthdef_name, args_array, group, addAction)`:
 - The args array is alternating `\key, value` pairs.
@@ -577,7 +581,7 @@ After this block, the execution order in fxGroup is `[delaySynth, reverbSynth]`,
     }
 ```
 
-**Lines 246-253**: initial state for the granular chain (not yet allocated).
+**Lines 272-287**: initial state for the granular chain (not yet allocated).
 
 - **`granularAllocated = false`** — the lazy-alloc flag.
 - **`grainPanRates / grainCutoffRates / grainResRates`** — arrays of `grainCount` random integers in `[1, 64]`. `Array.fill(n, { block })` calls the block n times to construct an array. `rrand(1, 64)` is "random ranged integer in [1, 64]". These are the **periods** of each grain's pan/cutoff/res LFO; randomizing them gives each grain its own slowly-evolving modulation profile.
@@ -596,14 +600,19 @@ The closing brace ends `init`.
         // the same value — produces noisy duplicate prints otherwise.
         if (beat_sec != newBeatSec) {
             beat_sec = newBeatSec;
+            // The grain LFO rates are in beats. (Grain sizes and delays keep
+            // the old tempo until the chain is allocated again.)
+            [grainPanLFOs, grainCutoffLFOs, grainResLFOs].do({ arg lfos;
+                lfos.do({ arg lfo; lfo.set(\beat, beat_sec); });
+            });
             ("Lied: beat_sec = " ++ beat_sec).postln;
         };
     }
 ```
 
-**Lines 255-264**: `setBeatSec` stores the new beat duration. The early-exit-if-unchanged guard is debug-noise control: as the comment explains, the Lua side fires this multiple times per encoder tick and we don't want to spam the log.
+**Lines 290-304**: `setBeatSec` stores the new beat duration and passes it on to every grain LFO (`lfo.set(\beat, beat_sec)`, so a tempo change moves the LFO periods at once; before the chain exists the three arrays are `nil` and `.do` on `nil` does nothing). The early-exit-if-unchanged guard is debug-noise control: as the comment explains, the Lua side fires this multiple times per encoder tick and we don't want to spam the log.
 
-Note: `setBeatSec` only stores the value — it doesn't resize the granular delay buffer or anything. Resizing would require a full chain teardown + reallocation. The current design: changing tempo doesn't affect the running granular chain's character; the buffer is the size it was when the chain was allocated. To get a different-size buffer, the user must trigger `freeGranularChain` and re-engage granular (panic + re-toggle).
+Note: apart from the LFOs, `setBeatSec` only stores the value — it doesn't resize the granular delay buffer, and it doesn't touch the grain durations or delays (the comment in the code says so). Resizing would require a full chain teardown + reallocation. The current design: changing tempo moves the grain LFOs, but the buffer, `grainDurs` and `grainDelays` keep the size they got when the chain was allocated. To get them at the new tempo, the user must trigger `freeGranularChain` and re-engage granular (panic + re-toggle).
 
 ```supercollider
     setOutAmp { arg amp;
@@ -611,7 +620,7 @@ Note: `setBeatSec` only stores the value — it doesn't resize the granular dela
     }
 ```
 
-**Lines 266-268**: the master output gain. One-liner: `.set` on the output synth.
+**Lines 306-308**: the master output gain. One-liner: `.set` on the output synth.
 
 ```supercollider
     setDelayTime { arg t;
@@ -635,7 +644,7 @@ Note: `setBeatSec` only stores the value — it doesn't resize the granular dela
     }
 ```
 
-**Lines 270-288**: five identical-shape setters for the delay synth's parameters. Each is a one-liner that does `.set` on `delaySynth`. The CombL's smoothing (lag) handles the actual ramping; the setter just notifies SC of the target value.
+**Lines 310-328**: five identical-shape setters for the delay synth's parameters. Each is a one-liner that does `.set` on `delaySynth`. The CombL's smoothing (lag) handles the actual ramping; the setter just notifies SC of the target value.
 
 ```supercollider
     // Scale the grain ptrSampleDelay for all grains.
@@ -649,7 +658,7 @@ Note: `setBeatSec` only stores the value — it doesn't resize the granular dela
     }
 ```
 
-**Lines 290-298**: `setGrainDelayScale` stores the new scale but does NOT apply it to a running granular chain. The comment explains why: the grain lookback distances are baked into the grain synths at instantiation time; changing them on a running synth would require killing each grain synth and respawning with new args. The lazy approach (apply on next alloc) is simpler; the user triggers it by panicking + re-engaging.
+**Lines 330-338**: `setGrainDelayScale` stores the new scale but does NOT apply it to a running granular chain. The comment explains why: the grain lookback distances are baked into the grain synths at instantiation time; changing them on a running synth would require killing each grain synth and respawning with new args. The lazy approach (apply on next alloc) is simpler; the user triggers it by panicking + re-engaging.
 
 ```supercollider
     setReverbRoom { arg room;
@@ -665,7 +674,7 @@ Note: `setBeatSec` only stores the value — it doesn't resize the granular dela
     }
 ```
 
-**Lines 300-310**: three reverb setters, same pattern as the delay setters.
+**Lines 340-350**: three reverb setters, same pattern as the delay setters.
 
 ## Lazy allocation of the granular chain
 
@@ -684,7 +693,7 @@ This is the most complex method in the file. It's an idempotent constructor for 
         if (granularAllocated) { ^this };
 ```
 
-**Lines 312-321**: header comment + the early return. `^this` returns `this` (SC's equivalent of "self") if already allocated — a no-op return for the idempotent case.
+**Lines 352-361**: header comment + the early return. `^this` returns `this` (SC's equivalent of "self") if already allocated — a no-op return for the idempotent case.
 
 ```supercollider
         // Set flag BEFORE forking to gate re-entry on rapid double-press.
@@ -698,7 +707,7 @@ This is the most complex method in the file. It's an idempotent constructor for 
         ("Lied: allocating granular chain (" ++ grainCount ++ " grains)...").postln;
 ```
 
-**Lines 322-330**: the flag set + log. The comment explains a subtle race-condition tradeoff: we set the flag BEFORE the fork starts so that a quick second call returns immediately (no double-allocation), but this means there's a window where the flag is true and the synths are still nil. The amp setters handle this with `granularAllocated and: { micSynth.notNil }` guards. The trade-off (silent setter no-ops vs. potential double-allocation) is the right one for this script's behavior.
+**Lines 362-370**: the flag set + log. The comment explains a subtle race-condition tradeoff: we set the flag BEFORE the fork starts so that a quick second call returns immediately (no double-allocation), but this means there's a window where the flag is true and the synths are still nil. The amp setters handle this with `granularAllocated and: { micSynth.notNil }` guards. The trade-off (silent setter no-ops vs. potential double-allocation) is the right one for this script's behavior.
 
 ```supercollider
         fork {
@@ -715,7 +724,7 @@ This is the most complex method in the file. It's an idempotent constructor for 
             server.sync;
 ```
 
-**Lines 332-338**: the fork begins. `grainEnvBufs` holds the three custom grain windows (percussive, swell, reverse swell) that the **grain window** param selects between; Hann (index 0) is GrainBuf's built-in window (env `-1`) and needs no buffer. `delayBuf = Buffer.alloc(server, ...)` allocates the long heap-based delay buffer. The size is `sampleRate × (beat_sec × 512)` — 512 beats of audio. At 120 BPM (beat_sec = 0.5), that's 256 seconds = ~12 MB stereo float. At 60 BPM, 256 sec; at 240 BPM, 64 sec. The buffer scales with the current tempo at alloc time.
+**Lines 372-383**: the fork begins. `grainEnvBufs` holds the three custom grain windows (percussive, swell, reverse swell) that the **grain window** param selects between; Hann (index 0) is GrainBuf's built-in window (env `-1`) and needs no buffer. `delayBuf = Buffer.alloc(server, ...)` allocates the long heap-based delay buffer. The size is `sampleRate × (beat_sec × 512)` — 512 beats of audio. At 120 BPM (beat_sec = 0.5), that's 256 seconds = ~49 MB (one channel of 32-bit floats at 48 kHz). At 60 BPM, 512 sec; at 240 BPM, 128 sec. The buffer scales with the current tempo at alloc time.
 
 Note this is heap memory (via `Buffer.alloc`), not the real-time pool. This is what lets the script have a many-MB granular buffer without running into the same memory issue the delay's CombL does.
 
@@ -729,7 +738,7 @@ Note this is heap memory (via `Buffer.alloc`), not the real-time pool. This is w
             granGrp = Group.after(recGrp);
 ```
 
-**Lines 340-344**: four groups in execution order. `Group.before(voiceGroup)` places `micGrp` immediately before `voiceGroup`. Then each subsequent group goes after the previous. Final order: `micGrp → ptrGrp → recGrp → granGrp → voiceGroup → fxGroup → outGroup`. The granular chain runs first (so by the time voices fire, the chain's state is already updated for this block).
+**Lines 385-389**: four groups in execution order. `Group.before(voiceGroup)` places `micGrp` immediately before `voiceGroup`. Then each subsequent group goes after the previous. Final order: `micGrp → ptrGrp → recGrp → granGrp → voiceGroup → fxGroup → outGroup`. The granular chain runs first (so by the time voices fire, the chain's state is already updated for this block).
 
 ```supercollider
             // Persistent chain synths (default amp = 0)
@@ -743,7 +752,7 @@ Note this is heap memory (via `Buffer.alloc`), not the real-time pool. This is w
             if (granularFrozen) { recSynth.run(false); };
 ```
 
-**Lines 346-354**: instantiate the persistent chain synths. Walking each:
+**Lines 391-399**: instantiate the persistent chain synths. Walking each:
 
 - **`micSynth`** in `micGrp`, reads physical input 0, writes to micBus, default amp 0.
 - **`fbPatchMixSynth`** in `micGrp` with `\addToHead` — placed at the very head of micGrp, ensures it reads bus 0 first (before any other writes to dryBus in this block can affect what InFeedback sees).
@@ -762,26 +771,26 @@ Note this is heap memory (via `Buffer.alloc`), not the real-time pool. This is w
                 var resRate = grainResRates[i];
                 grainPanLFOs[i] = Ndef(
                     ("grainPan" ++ i).asSymbol,
-                    { |rate=8| LFTri.kr(1 / (rate * beat_sec)).range(-1, 1); }
+                    { |rate=8, beat=0.5| LFTri.kr(1 / (rate * beat)).range(-1, 1); }
                 );
-                grainPanLFOs[i].set(\rate, panRate);
+                grainPanLFOs[i].set(\rate, panRate, \beat, beat_sec);
                 grainCutoffLFOs[i] = Ndef(
                     ("grainCutoff" ++ i).asSymbol,
-                    { |rate=8| LFTri.kr(1 / (rate * beat_sec)).range(500, 15000); }
+                    { |rate=8, beat=0.5| LFTri.kr(1 / (rate * beat)).range(500, 15000); }
                 );
-                grainCutoffLFOs[i].set(\rate, cutoffRate);
+                grainCutoffLFOs[i].set(\rate, cutoffRate, \beat, beat_sec);
                 grainResLFOs[i] = Ndef(
                     ("grainRes" ++ i).asSymbol,
-                    { |rate=8| LFTri.kr(1 / (rate * beat_sec)).range(0, 2); }
+                    { |rate=8, beat=0.5| LFTri.kr(1 / (rate * beat)).range(0, 2); }
                 );
-                grainResLFOs[i].set(\rate, resRate);
+                grainResLFOs[i].set(\rate, resRate, \beat, beat_sec);
             });
 ```
 
-**Lines 356-379**: per-grain LFO creation via `Ndef`. `Ndef` is SC's "node-def" — a named proxy that produces an audio signal. Each `Ndef("grainPanN", { ... })` registers a named control-rate proxy that another synth can read by passing the Ndef as a value (via the Ndef's `.ar` or `.kr` accessor methods; `Ndef` defaults to control rate for `.kr`-shaped functions).
+**Lines 401-424**: per-grain LFO creation via `Ndef`. `Ndef` is SC's "node-def" — a named proxy that produces an audio signal. Each `Ndef("grainPanN", { ... })` registers a named control-rate proxy that another synth can read by passing the Ndef as a value (via the Ndef's `.ar` or `.kr` accessor methods; `Ndef` defaults to control rate for `.kr`-shaped functions).
 
 For each grain index `i`:
-- **`grainPanLFOs[i] = Ndef('grainPanN', { |rate=8| LFTri.kr(1/(rate*beat_sec)).range(-1, 1) })`** — a triangle LFO with period `rate × beat_sec` seconds, scaled to range [-1, 1]. The `rate` arg defaults to 8 (beats); calling `.set(\rate, panRate)` updates it.
+- **`grainPanLFOs[i] = Ndef('grainPanN', { |rate=8, beat=0.5| LFTri.kr(1/(rate*beat)).range(-1, 1) })`** — a triangle LFO with period `rate × beat` seconds, scaled to range [-1, 1]. The `rate` arg defaults to 8 (beats); calling `.set(\rate, panRate, \beat, beat_sec)` sets both. The beat length is an argument of the Ndef, not the `beat_sec` variable captured when the function was written, so `setBeatSec` can change it later with `.set(\beat, ...)` and the running LFO follows the tempo.
 - Same pattern for cutoff (range 500-15000 Hz) and res (range 0-2).
 
 These Ndefs run continuously after creation. When we instantiate the grain synths (below), we pass these Ndefs as values for the grain's `pan`, `cutoff`, `resonance` args — the grain synth reads the LFOs in real time, producing slowly-evolving per-grain modulation.
@@ -795,7 +804,7 @@ These Ndefs run continuously after creation. When we instantiate the grain synth
             server.sync;
 ```
 
-**Lines 381-386**: critical `server.sync`. Each Ndef construction is async (sends a node allocation request to the server). Without the sync, the grain synth construction (next) would happen before the Ndefs are alive on the server, producing /n_set errors.
+**Lines 426-431**: critical `server.sync`. Each Ndef construction is async (sends a node allocation request to the server). Without the sync, the grain synth construction (next) would happen before the Ndefs are alive on the server, producing /n_set errors.
 
 ```supercollider
             // Scrambled per-grain rates/durations/delays (grainCount grains).
@@ -809,7 +818,7 @@ These Ndefs run continuously after creation. When we instantiate the grain synth
             }).scramble;
 ```
 
-**Lines 388-396**: per-grain parameter arrays. `.scramble` is SC's "shuffle an array randomly" method.
+**Lines 433-441**: per-grain parameter arrays. `.scramble` is SC's "shuffle an array randomly" method.
 
 - **`grainRates = this.computeTapRates`** — one playback rate per grain, from a 4-voice table chosen by the octaves / fifths & 4ths / sub-octaves switches (default table `[1/4, 1/2, 1, 3/2]`, the Carter's Delay rates; e.g. all three on gives `[1/2, 1, 3/2, 2]`). Every rate is multiplied by `grainRateMult`, and with **grain reverse** on, every other grain's rate is negated. The same method is re-run by `applyTapRates` when any of those params change live (which also recomputes each grain's `\dens`).
 - **`grainDurs = grainCount.collect({ arg i; beat_sec * (i + 1) }).scramble`** — `grainCount` durations, each `beat_sec * (i + 1)`. For grainCount = 4: durations of 1, 2, 3, 4 beats (in seconds). Scrambled.
@@ -845,7 +854,7 @@ These Ndefs run continuously after creation. When we instantiate the grain synth
             });
 ```
 
-**Lines 398-422**: instantiate the grain synths. `grainCount.collect` runs the block N times and returns an array of the results.
+**Lines 443-469**: instantiate the grain synths. `grainCount.collect` runs the block N times and returns an array of the results.
 
 Each grain synth gets its specific rate, duration, delay, and modulation Ndefs. `grainRates` already has exactly `grainCount` entries, so it is indexed directly. The `n % grainCount` for `ptrRandSamples` ensures the variation amount is bounded.
 
@@ -870,7 +879,7 @@ The `\pan, grainPanLFOs[n]` is the Ndef-passing idiom: when you pass an Ndef as 
     }
 ```
 
-**Lines 424-440**: apply pending values from any setters called before the alloc completed. This is the granular chain's pending-params pattern. Each `if (pending*.notNil)` check fires `.set` on the appropriate synth.
+**Lines 471-486**: apply pending values from any setters called before the alloc completed. This is the granular chain's pending-params pattern. Each `if (pending*.notNil)` check fires `.set` on the appropriate synth.
 
 The closing `};` ends the fork, then `}` ends the method.
 
@@ -910,7 +919,7 @@ End result: the setter call appears to "just work" from the user's perspective, 
         ptrBus.free;
 ```
 
-**Lines 446-460**: free each resource in reverse order. Ndefs first (the LFOs), then the four groups in reverse (granGrp, recGrp, ptrGrp, micGrp — micGrp last because it contained granSendSynth). Then the custom grain-window buffers, the freeze flag reset, the delay buffer and the two buses.
+**Lines 492-511**: free each resource in reverse order. Ndefs first (the LFOs), then the four groups in reverse (granGrp, recGrp, ptrGrp, micGrp — micGrp last because it contained granSendSynth). Then the custom grain-window buffers, the freeze flag reset, the delay buffer and the two buses.
 
 ```supercollider
         grainSynths = nil;
@@ -930,7 +939,7 @@ End result: the setter call appears to "just work" from the user's perspective, 
         granGrp = nil;
 ```
 
-**Lines 462-477**: explicitly null out every reference. This is important for two reasons:
+**Lines 513-527**: explicitly null out every reference. This is important for two reasons:
 1. **Garbage collection**: holding stale references prevents Lua/SC's garbage collector from cleaning up. After free, the references are nil; the underlying server resources are already freed.
 2. **Re-entrance**: future `setMicAmp` calls check `granularAllocated and: { micSynth.notNil }`. By nulling out `micSynth`, we ensure these checks correctly identify the chain as torn down.
 
@@ -950,7 +959,7 @@ End result: the setter call appears to "just work" from the user's perspective, 
     }
 ```
 
-**Lines 479-492**: also clear the pending values, so a future `ensureGranularChain` doesn't apply stale values from before the free. Then set `granularAllocated = false` so the next setter call re-engages the lazy alloc.
+**Lines 529-541**: also clear the pending values, so a future `ensureGranularChain` doesn't apply stale values from before the free. Then set `granularAllocated = false` so the next setter call re-engages the lazy alloc.
 
 ## Granular setters (cache-then-apply, with lazy alloc)
 
@@ -964,7 +973,7 @@ The simple setters for the granular chain (mic amp, granular out amp, six feedba
     }
 ```
 
-**Lines 494-498**: `setMicAmp`. Three steps:
+**Lines 543-547**: `setMicAmp`. Three steps:
 
 1. **Cache** in `pendingMicAmp`. Even if the chain is alive, we still cache — this is fine; pending will just be ignored if the chain doesn't need re-alloc.
 2. **Trigger alloc** if amp is non-zero AND chain isn't alive. The `ensureGranularChain` is idempotent so calling it when already-alloc'd is fine.
@@ -978,7 +987,7 @@ The simple setters for the granular chain (mic amp, granular out amp, six feedba
     }
 ```
 
-**Lines 500-510**: same pattern for granular output amp (the old `setMicDryAmp` is gone along with the mic dry synth). Note `granGrp.set(\amp, amp)` — setting a group's `amp` arg propagates to every synth inside the group that has an `amp` arg. So one call sets the amp on all 4 grain synths.
+**Lines 549-553**: same pattern for granular output amp (the old `setMicDryAmp` is gone along with the mic dry synth). Note `granGrp.set(\amp, amp)` — setting a group's `amp` arg propagates to every synth inside the group that has an `amp` arg. So one call sets the amp on all 4 grain synths.
 
 ```supercollider
     setFbPatchAmp { arg amp;
@@ -1012,7 +1021,7 @@ The simple setters for the granular chain (mic amp, granular out amp, six feedba
     }
 ```
 
-**Lines 512-540**: the six feedback patch setters. Each follows the cache-then-apply pattern. Notably, these do NOT call `ensureGranularChain` — even if the feedback amp is set, we don't auto-allocate the chain. The user must enable mic / granular out to trigger alloc.
+**Lines 555-583**: the six feedback patch setters. Each follows the cache-then-apply pattern. Notably, these do NOT call `ensureGranularChain` — even if the feedback amp is set, we don't auto-allocate the chain. The user must enable mic / granular out to trigger alloc.
 
 ```supercollider
     setGrainPanRate { arg grainIdx, rate;
@@ -1040,7 +1049,7 @@ The simple setters for the granular chain (mic amp, granular out amp, six feedba
     }
 ```
 
-**Lines 542-564**: three per-grain modulation setters. The `if (grainIdx >= grainCount) { ^this }` is bounds-checking — out-of-range grain indices return early without writing.
+**Lines 585-607**: three per-grain modulation setters. The `if (grainIdx >= grainCount) { ^this }` is bounds-checking — out-of-range grain indices return early without writing.
 
 ## Granular engine setters (freeze, window, rates)
 
@@ -1111,7 +1120,7 @@ Besides the amp and LFO setters, the kernel exposes the "granular engine" contro
     }
 ```
 
-**Lines 715-732**: allocate a TriSin instance for `cellId`. The `isNil` check makes this idempotent. After construction:
+**Lines 720-737**: allocate a TriSin instance for `cellId`. The `isNil` check makes this idempotent. After construction:
 
 - **`TriSin.new(dryBus.index, reverbBus.index, delayBus.index, granularBus.index)`** — pass the four bus indices so the TriSin instance knows where to route audio.
 - **Apply pending params** — `pendingTriSinParams[cellId].keysValuesDo({ |k, v| ... })` iterates the pending dict; for each key-value pair, call `setParam('all', k, v)` on the new instance (which broadcasts to all 8 voices).
@@ -1130,7 +1139,7 @@ Besides the amp and LFO setters, the kernel exposes the "granular engine" contro
     }
 ```
 
-**Lines 734-742**: free. Standard pattern: look up, free if exists, nil the references.
+**Lines 739-747**: free. Standard pattern: look up, free if exists, nil the references.
 
 ```supercollider
     triggerTriSin { arg cellId, voiceKey, freq;
@@ -1141,7 +1150,7 @@ Besides the amp and LFO setters, the kernel exposes the "granular engine" contro
     }
 ```
 
-**Lines 744-749**: trigger. Idiomatic null-check.
+**Lines 749-754**: trigger. Idiomatic null-check.
 
 ```supercollider
     setTriSinParam { arg cellId, paramKey, paramValue;
@@ -1157,7 +1166,7 @@ Besides the amp and LFO setters, the kernel exposes the "granular engine" contro
     }
 ```
 
-**Lines 751-762**: setParam with pending caching. Two branches:
+**Lines 756-767**: setParam with pending caching. Two branches:
 
 - **Instance exists**: forward to `inst.setParam('all', ...)`.
 - **No instance yet**: lazy-create the per-cell pending dict, store the value.
@@ -1173,13 +1182,13 @@ Besides the amp and LFO setters, the kernel exposes the "granular engine" contro
     setRingerParam { arg cellId, paramKey, paramValue; ... }
 ```
 
-**Lines 768-815**: parallel to TriSin's lifecycle, just operating on `ringerInstances` and `pendingRingerParams` instead. The code is essentially identical except for the class name (`Ringer.new` vs `TriSin.new`) and the dict references.
+**Lines 773-820**: parallel to TriSin's lifecycle, just operating on `ringerInstances` and `pendingRingerParams` instead. The code is essentially identical except for the class name (`Ringer.new` vs `TriSin.new`) and the dict references.
 
 This duplication is intentional. Abstracting it (e.g., a generic `allocVoice(class, cellId, ...)`) would add an indirection layer that the Lua-side `engine.<role>_alloc` calls don't benefit from. Keeping them separate is more readable and easier to specialize per-class if needed.
 
 ## Shared sample-buffer cache (samplers and one-shots)
 
-Looping samplers and one-shots load audio the same way, through one set of helpers (`lib/Lied.sc` lines 903-1003). Both voices share a single cache, so the same file loaded into a sampler and a one-shot costs one buffer.
+Looping samplers and one-shots load audio the same way, through one set of helpers (`lib/Lied.sc` lines 908-1008). Both voices share a single cache, so the same file loaded into a sampler and a one-shot costs one buffer.
 
 ```supercollider
     bumpGen { arg gens, slot;
@@ -1188,7 +1197,7 @@ Looping samplers and one-shots load audio the same way, through one set of helpe
     }
 ```
 
-**`bumpGen`** (line 920): bump and return a slot's generation counter. There are two counter dictionaries, `samplerLoadGen` and `oneShotLoadGen`, and the helper takes whichever one applies. Every load **and every clear** calls it. A load fork remembers the number it was given; if the counter has moved on by the time the fork finishes, a newer request exists and this one is stale. `Lied.free` bumps every slot of both dictionaries too, so no load can install onto freed buses.
+**`bumpGen`** (line 925): bump and return a slot's generation counter. There are two counter dictionaries, `samplerLoadGen` and `oneShotLoadGen`, and the helper takes whichever one applies. Every load **and every clear** calls it. A load fork remembers the number it was given; if the counter has moved on by the time the fork finishes, a newer request exists and this one is stale. `Lied.free` bumps every slot of both dictionaries too, so no load can install onto freed buses.
 
 ```supercollider
     sampleFileOk { arg label, slot, filePath;
@@ -1209,7 +1218,7 @@ Looping samplers and one-shots load audio the same way, through one set of helpe
     }
 ```
 
-**`sampleFileOk`** (line 928): the pre-flight check, shared by both voices. `SoundFile.openRead` reads only the header; `nil` means the file can't be opened. `duration = numFrames / sampleRate` is checked against the 600 s (10 minute) cap, and `sf.close` releases the handle (`Buffer.read` re-opens the file itself). `label` ("Sampler" or "OneShot") only changes the log text.
+**`sampleFileOk`** (line 933): the pre-flight check, shared by both voices. `SoundFile.openRead` reads only the header; `nil` means the file can't be opened. `duration = numFrames / sampleRate` is checked against the 600 s (10 minute) cap, and `sf.close` releases the handle (`Buffer.read` re-opens the file itself). `label` ("Sampler" or "OneShot") only changes the log text.
 
 ```supercollider
     readStereoBuffer { arg filePath;
@@ -1225,7 +1234,7 @@ Looping samplers and one-shots load audio the same way, through one set of helpe
     }
 ```
 
-**`readStereoBuffer`** (line 946): **every cached buffer is 2-channel.** Stereo files load with `Buffer.read`; mono files load with `Buffer.readChannel(channels: [0, 0])`, which reads the one channel into both; files with more than two channels keep their first two (`[0, 1]`). The reason is that `Sampler` reads with `BufRd.ar(2, ...)` and `OneShot` with `PlayBuf.ar(2, ...)`. A buffer UGen asked for more channels than the buffer has plays only the channels it finds, so a mono file used to come out of the **left speaker only**. Dual-mono buffers fix that without any special case in the voices (chapters 07 and 08).
+**`readStereoBuffer`** (line 951): **every cached buffer is 2-channel.** Stereo files load with `Buffer.read`; mono files load with `Buffer.readChannel(channels: [0, 0])`, which reads the one channel into both; files with more than two channels keep their first two (`[0, 1]`). The reason is that `Sampler` reads with `BufRd.ar(2, ...)` and `OneShot` with `PlayBuf.ar(2, ...)`. A buffer UGen asked for more channels than the buffer has plays only the channels it finds, so a mono file used to come out of the **left speaker only**. Dual-mono buffers fix that without any special case in the voices (chapters 07 and 08).
 
 ```supercollider
     acquireBuffer { arg filePath;
@@ -1254,7 +1263,7 @@ Looping samplers and one-shots load audio the same way, through one set of helpe
     }
 ```
 
-**`acquireBuffer` / `releaseBuffer`** (lines 960 and 980): the cache-hit / `\loading`-sentinel / refcount logic.
+**`acquireBuffer` / `releaseBuffer`** (lines 965 and 985): the cache-hit / `\loading`-sentinel / refcount logic.
 
 - **Polling wait**: if `bufferCache[filePath] == \loading`, another fork is reading this file right now. Wait 50 ms and check again, so two forks never read the same file twice and orphan a buffer.
 - **Cache hit**: increment the refcount and reuse the buffer.
@@ -1270,7 +1279,7 @@ Looping samplers and one-shots load audio the same way, through one set of helpe
     }
 ```
 
-**`carryVoiceParams`** (line 999): copy the outgoing instance's live params onto its replacement, so reloading a sample keeps the user's sound instead of resetting to SynthDef defaults. Voice 1 holds what `setParam('all', ...)` last wrote, and any `set_param` that arrived mid-load landed on the old instance, so it's included. Only the keys in `keys` are copied (the params Lua owns, not per-trigger values or bus routing).
+**`carryVoiceParams`** (line 1004): copy the outgoing instance's live params onto its replacement, so reloading a sample keeps the user's sound instead of resetting to SynthDef defaults. Voice 1 holds what `setParam('all', ...)` last wrote, and any `set_param` that arrived mid-load landed on the old instance, so it's included. Only the keys in `keys` are copied (the params Lua owns, not per-trigger values or bus routing).
 
 ## Sampler lifecycle (async loads, generations, carry-over)
 
@@ -1296,7 +1305,7 @@ Looping samplers now load exactly like one-shots: asynchronously, cancellable, a
     }
 ```
 
-**`loadSampler`** (line 1011): check the file with `sampleFileOk`, take a generation number from `bumpGen(samplerLoadGen, slot)`, fork, and `acquireBuffer`. If the generation moved on while the file was reading, the fork is **superseded**: it releases the reference it just took and installs nothing, so back-to-back loads (PSET recall, E3 stepping through files) can't overwrite each other's instances or leak refcounts. Otherwise it calls `installSampler`. Note that the old sampler is **no longer cleared first**; it keeps playing while the new file reads.
+**`loadSampler`** (line 1016): check the file with `sampleFileOk`, take a generation number from `bumpGen(samplerLoadGen, slot)`, fork, and `acquireBuffer`. If the generation moved on while the file was reading, the fork is **superseded**: it releases the reference it just took and installs nothing, so back-to-back loads (PSET recall, E3 stepping through files) can't overwrite each other's instances or leak refcounts. Otherwise it calls `installSampler`. Note that the old sampler is **no longer cleared first**; it keeps playing while the new file reads.
 
 ```supercollider
     installSampler { arg slot, buf, filePath;
@@ -1321,7 +1330,7 @@ Looping samplers now load exactly like one-shots: asynchronously, cancellable, a
     }
 ```
 
-**`installSampler`** (line 1030) swaps the new instance in:
+**`installSampler`** (line 1035) swaps the new instance in:
 
 - The old instance's live Lua-owned params (amp, slews, cutoff, resonance, pan, rate, the four sends) are carried over with `carryVoiceParams`, then the old instance is freed.
 - Pending params are applied on top, then cleared.
@@ -1343,7 +1352,7 @@ Looping samplers now load exactly like one-shots: asynchronously, cancellable, a
     }
 ```
 
-**`clearSampler`** (line 1055): bump the generation first, so a load still in flight is cancelled (it releases its own buffer when it finishes), then free the instance and release the path's single reference.
+**`clearSampler`** (line 1060): bump the generation first, so a load still in flight is cancelled (it releases its own buffer when it finishes), then free the instance and release the path's single reference.
 
 ### `triggerSampler` and `setSamplerParam`
 
@@ -1368,7 +1377,7 @@ Looping samplers now load exactly like one-shots: asynchronously, cancellable, a
     }
 ```
 
-**Lines 1069-1087**: trigger and setParam, parallel to the TriSin patterns.
+**Lines 1074-1092**: trigger and setParam, parallel to the TriSin patterns.
 
 ## OneShot lifecycle (folders, generations, carry-over)
 
@@ -1395,7 +1404,7 @@ One-shots add one twist to the shared machinery: a slot can hold **several buffe
     }
 ```
 
-**`loadOneShotPaths`** (line 1099): take the generation number its caller just bumped, fork, and acquire a buffer for every path, **stopping as soon as the generation changes** so a cancelled folder load doesn't keep reading (and holding in RAM) the rest of its files. A **superseded** fork releases only the references it actually acquired and installs nothing; the newest request always wins.
+**`loadOneShotPaths`** (line 1104): take the generation number its caller just bumped, fork, and acquire a buffer for every path, **stopping as soon as the generation changes** so a cancelled folder load doesn't keep reading (and holding in RAM) the rest of its files. A **superseded** fork releases only the references it actually acquired and installs nothing; the newest request always wins.
 
 ```supercollider
     installOneShot { arg slot, buffers, filePaths;
@@ -1416,7 +1425,7 @@ One-shots add one twist to the shared machinery: a slot can hold **several buffe
     }
 ```
 
-**`installOneShot`** (line 1121) has the same shape as `installSampler`: carry the live params over (no `rate` keys; a one-shot's rate is per trigger), apply pending params, and release the old paths only after the new ones are held.
+**`installOneShot`** (line 1126) has the same shape as `installSampler`: carry the live params over (no `rate` keys; a one-shot's rate is per trigger), apply pending params, and release the old paths only after the new ones are held.
 
 ```supercollider
     loadOneShot { arg slot, filePath;
@@ -1440,7 +1449,7 @@ One-shots add one twist to the shared machinery: a slot can hold **several buffe
 
 Both loaders bump the generation **before** checking the file, so even a load that `sampleFileOk` refuses cancels any older load still in flight for that slot; otherwise an earlier file could finish and install over the one the user picked last. `loadSampler` does the same.
 
-A single file is just a one-element path Array, so `oneShotPaths[slot]` is **always an Array** (an earlier version stored a bare String there, and `clearOneShot` then iterated its characters and never freed the buffer). Folder loading is `loadOneShotFiles` (lines 1106-1117), reached from the `oneshot_load_files` engine command. Its second argument is a **newline-separated list of absolute paths built by Lua** (`load_oneshot_folder` in chapter 13): Lua scans, sorts, filters and budgets the folder, so Lua's file count and order are exactly what the trigger's `bufIdx` indexes here. An empty list clears the slot.
+A single file is just a one-element path Array, so `oneShotPaths[slot]` is **always an Array** (an earlier version stored a bare String there, and `clearOneShot` then iterated its characters and never freed the buffer). Folder loading is `loadOneShotFiles` (lines 1161-1169), reached from the `oneshot_load_files` engine command. Its second argument is a **newline-separated list of absolute paths built by Lua** (`load_oneshot_folder` in chapter 13): Lua scans, sorts, filters and budgets the folder, so Lua's file count and order are exactly what the trigger's `bufIdx` indexes here. An empty list clears the slot.
 
 ```supercollider
     clearOneShot { arg slot;
@@ -1458,7 +1467,7 @@ A single file is just a one-element path Array, so `oneShotPaths[slot]` is **alw
     }
 ```
 
-`clearOneShot` (line 1166) bumps the generation, so a load still in flight is cancelled, then frees the instance and releases one reference per path.
+`clearOneShot` (line 1171) bumps the generation, so a load still in flight is cancelled, then frees the instance and releases one reference per path.
 
 ```supercollider
     triggerOneShot { arg slot, voiceKey, rate = 1, bufIdx = 0, ampScale = 1.0;
@@ -1469,7 +1478,7 @@ A single file is just a one-element path Array, so `oneShotPaths[slot]` is **alw
     }
 ```
 
-**`triggerOneShot`** (line 1180): besides `rate`, a trigger carries `bufIdx` (which buffer of the folder to play) and `ampScale` (the accent multiplier). `setOneShotParam` still caches into `pendingOneShotParams` when there's no instance.
+**`triggerOneShot`** (line 1185): besides `rate`, a trigger carries `bufIdx` (which buffer of the folder to play) and `ampScale` (the accent multiplier). `setOneShotParam` still caches into `pendingOneShotParams` when there's no instance.
 
 ## Panic helpers
 
@@ -1487,7 +1496,7 @@ A single file is just a one-element path Array, so `oneShotPaths[slot]` is **alw
     }
 ```
 
-**Lines 1205-1215**: iterate over the instance dicts and call `resetVoices` on each. `resetVoices` (defined on the voice classes, chapters 07-08) frees all voice subgroups and recreates them empty — clearing any active notes without freeing the instance. It also drops the `voiceSynths` handles, so a paused voice is not resumed through a stale reference (see Voice helpers above).
+**Lines 1210-1220**: iterate over the instance dicts and call `resetVoices` on each. `resetVoices` (defined on the voice classes, chapters 07-08) frees all voice subgroups and recreates them empty — clearing any active notes without freeing the instance. It also drops the `voiceSynths` handles, so a paused voice is not resumed through a stale reference (see Voice helpers above).
 
 These are called from the Lua panic handler (the K1 panic flow, or explicit param). The user can immediately silence all in-flight notes without re-loading any files or instances.
 
@@ -1505,7 +1514,7 @@ These are called from the Lua panic handler (the K1 panic flow, or explicit para
         if (granularAllocated) { this.freeGranularChain };
 ```
 
-**Lines 1218-1226**: first bump both load-generation dictionaries, so any sample load still reading from disk is cancelled and releases its buffer instead of installing onto freed buses. Then free every voice instance. `.do { |inst| inst.free }` iterates the dictionary's values and calls `.free` on each. If the granular chain is alive, tear it down too.
+**Lines 1223-1231**: first bump both load-generation dictionaries, so any sample load still reading from disk is cancelled and releases its buffer instead of installing onto freed buses. Then free every voice instance. `.do { |inst| inst.free }` iterates the dictionary's values and calls `.free` on each. If the granular chain is alive, tear it down too.
 
 ```supercollider
         bufferCache.do { |buf|
@@ -1513,7 +1522,7 @@ These are called from the Lua panic handler (the K1 panic flow, or explicit para
         };
 ```
 
-**Lines 1227-1233**: free every cached buffer. The guard against `\loading` prevents trying to free the sentinel (which would error — symbols don't have `.free`). The `buf.notNil` is belt-and-suspenders.
+**Lines 1236-1238**: free every cached buffer. The guard against `\loading` prevents trying to free the sentinel (which would error — symbols don't have `.free`). The `buf.notNil` is belt-and-suspenders.
 
 This was added during development. Without it, every script reload leaked the cached buffers on the SC server. Reloads would slowly exhaust server memory until SC restart.
 
@@ -1533,7 +1542,7 @@ This was added during development. Without it, every script reload leaked the ca
 }
 ```
 
-**Lines 1234-1245**: free the master FX synths, groups, and buses. The closing `}` ends the class.
+**Lines 1239-1250**: free the master FX synths, groups, and buses. The closing `}` ends the class.
 
 `★ Insight ─────────────────────────────────────`
 **Order of free matters when objects depend on each other.** Voice instances are freed first because they might be in the middle of triggering synths in the voice subgroups; freeing the subgroups out from under live synths could orphan node references. Master FX synths are freed before their group (otherwise the group.free would orphan them). Groups are freed before buses (the synths in the groups might write to the buses on a final block). Following this dependency-aware order prevents stray `Node X not found` errors.
